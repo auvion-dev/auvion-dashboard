@@ -1,6 +1,6 @@
 /**
- * Main application layout and context provider
- * Manages global state for projects and UI
+ * Main application component
+ * Manages global state for projects, navigation, and context
  */
 
 import React, { useState, useEffect, ReactNode } from 'react';
@@ -8,10 +8,9 @@ import { Project, ProjectMetrics } from '../shared/types';
 import { DashboardContextType } from './types';
 import Dashboard from './components/Dashboard';
 import ProjectDetails from './pages/ProjectDetails';
-import BenchmarkPage from './pages/BenchmarkPage';
-import SettingsPage from './pages/SettingsPage';
 import ProjectForm, { ProjectFormData } from './components/ProjectForm';
 import { db } from './services/db';
+import { calculateScore, getTierFromScore } from './services/scoring-engine';
 
 // Create global context
 export const DashboardContext = React.createContext<DashboardContextType | null>(null);
@@ -52,52 +51,6 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const calculateScore = (metrics: ProjectMetrics): number => {
-    // Scoring weights
-    const weights = {
-      automatisierung: 0.10,
-      aufwand: 0.10,
-      umsatz: 0.20,
-      skalierbarkeit: 0.15,
-      konkurrenz: 0.10,
-      entwicklungspotential: 0.10,
-      zukunftsfaehigkeit: 0.10,
-      roi: 0.15,
-    };
-
-    // Normalize metrics to 0-100 scale
-    const normalized = {
-      automatisierung: metrics.automatisierung, // already %
-      aufwand: Math.min((metrics.aufwand / 40) * 100, 100), // 40h = 100%
-      umsatz: Math.min((metrics.umsatz / 100000) * 100, 100), // €100k = 100%
-      skalierbarkeit: (metrics.skalierbarkeit / 10) * 100,
-      konkurrenz: (metrics.konkurrenz / 10) * 100,
-      entwicklungspotential: (metrics.entwicklungspotential / 10) * 100,
-      zukunftsfaehigkeit: (metrics.zukunftsfaehigkeit / 10) * 100,
-      roi: metrics.roi,
-    };
-
-    // Apply weights and calculate score
-    const score =
-      (normalized.automatisierung * weights.automatisierung) +
-      (normalized.aufwand * weights.aufwand) +
-      (normalized.umsatz * weights.umsatz) +
-      (normalized.skalierbarkeit * weights.skalierbarkeit) +
-      (normalized.konkurrenz * weights.konkurrenz) +
-      (normalized.entwicklungspotential * weights.entwicklungspotential) +
-      (normalized.zukunftsfaehigkeit * weights.zukunftsfaehigkeit) +
-      (normalized.roi * weights.roi);
-
-    return Math.round(score);
-  };
-
-  const getTierFromScore = (score: number): Project['tier'] => {
-    if (score >= 75) return 'Skalieren';
-    if (score >= 60) return 'Ausbauen';
-    if (score >= 40) return 'Beobachten';
-    return 'Einstellen';
-  };
-
   const createProject = async (formData: ProjectFormData) => {
     try {
       setError(null);
@@ -128,7 +81,7 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
   const updateProject = async (id: string, updates: Partial<Project>) => {
     try {
       setError(null);
-      
+
       // Recalculate score if metrics changed
       let finalUpdates = { ...updates };
       if (updates.metrics) {
@@ -166,39 +119,6 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  const importProjects = async (newProjects: Project[]) => {
-    try {
-      setError(null);
-      // Clear existing and add new projects
-      for (const p of projects) {
-        await db.deleteProject(p.id);
-      }
-      for (const p of newProjects) {
-        await db.createProject(p);
-      }
-      setProjects(newProjects);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Fehler beim Importieren';
-      setError(message);
-      throw err;
-    }
-  };
-
-  const clearAllData = async () => {
-    try {
-      setError(null);
-      for (const p of projects) {
-        await db.deleteProject(p.id);
-      }
-      setProjects([]);
-      setSelectedProject(null);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Fehler beim Löschen';
-      setError(message);
-      throw err;
-    }
-  };
-
   const value: DashboardContextType = {
     projects,
     loading,
@@ -228,14 +148,13 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
   );
 };
 
-type PageType = 'dashboard' | 'details' | 'benchmark' | 'settings' | 'create';
+type PageType = 'dashboard' | 'details' | 'create';
 
 // Main App component
 const App: React.FC = () => {
   const { projects, loading, error, deleteProject, refreshProjects } = useDashboard();
   const [currentPage, setCurrentPage] = useState<PageType>('dashboard');
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [editingProject, setEditingProject] = useState<Project | null>(null);
 
   const handleSelectProject = (project: Project) => {
     setSelectedProject(project);
@@ -243,79 +162,40 @@ const App: React.FC = () => {
   };
 
   const handleCreateNew = async (formData: ProjectFormData) => {
-    const score = calculateScore(formData.metrics);
-    const tier = getTierFromScore(score);
+    try {
+      const score = calculateScore(formData.metrics);
+      const tier = getTierFromScore(score);
 
-    const newProject: Omit<Project, 'id' | 'createdAt' | 'updatedAt'> = {
-      name: formData.name,
-      description: formData.description,
-      status: formData.status,
-      tier,
-      metrics: formData.metrics,
-      overallScore: score,
-      tags: formData.tags,
-      notes: formData.notes,
-    };
+      const newProject: Omit<Project, 'id' | 'createdAt' | 'updatedAt'> = {
+        name: formData.name,
+        description: formData.description,
+        status: formData.status,
+        tier,
+        metrics: formData.metrics,
+        overallScore: score,
+        tags: formData.tags,
+        notes: formData.notes,
+      };
 
-    const created = await db.createProject(newProject);
-    await refreshProjects();
-    setCurrentPage('dashboard');
+      const created = await db.createProject(newProject);
+      await refreshProjects();
+      setCurrentPage('dashboard');
+    } catch (err) {
+      console.error('Failed to create project:', err);
+      throw err;
+    }
   };
 
-  const handleUpdateProject = async (project: Project) => {
-    const score = calculateScore(project.metrics);
-    const tier = getTierFromScore(score);
-
-    await db.updateProject(project.id, {
-      ...project,
-      overallScore: score,
-      tier,
-    });
-    await refreshProjects();
-    setCurrentPage('dashboard');
-  };
-
-  const calculateScore = (metrics: ProjectMetrics): number => {
-    const weights = {
-      automatisierung: 0.10,
-      aufwand: 0.10,
-      umsatz: 0.20,
-      skalierbarkeit: 0.15,
-      konkurrenz: 0.10,
-      entwicklungspotential: 0.10,
-      zukunftsfaehigkeit: 0.10,
-      roi: 0.15,
-    };
-
-    const normalized = {
-      automatisierung: metrics.automatisierung,
-      aufwand: Math.min((metrics.aufwand / 40) * 100, 100),
-      umsatz: Math.min((metrics.umsatz / 100000) * 100, 100),
-      skalierbarkeit: (metrics.skalierbarkeit / 10) * 100,
-      konkurrenz: (metrics.konkurrenz / 10) * 100,
-      entwicklungspotential: (metrics.entwicklungspotential / 10) * 100,
-      zukunftsfaehigkeit: (metrics.zukunftsfaehigkeit / 10) * 100,
-      roi: metrics.roi,
-    };
-
-    const score =
-      (normalized.automatisierung * weights.automatisierung) +
-      (normalized.aufwand * weights.aufwand) +
-      (normalized.umsatz * weights.umsatz) +
-      (normalized.skalierbarkeit * weights.skalierbarkeit) +
-      (normalized.konkurrenz * weights.konkurrenz) +
-      (normalized.entwicklungspotential * weights.entwicklungspotential) +
-      (normalized.zukunftsfaehigkeit * weights.zukunftsfaehigkeit) +
-      (normalized.roi * weights.roi);
-
-    return Math.round(score);
-  };
-
-  const getTierFromScore = (score: number): Project['tier'] => {
-    if (score >= 75) return 'Skalieren';
-    if (score >= 60) return 'Ausbauen';
-    if (score >= 40) return 'Beobachten';
-    return 'Einstellen';
+  const handleDeleteProject = async (id: string) => {
+    try {
+      await deleteProject(id);
+      if (selectedProject?.id === id) {
+        setCurrentPage('dashboard');
+      }
+    } catch (err) {
+      console.error('Failed to delete project:', err);
+      throw err;
+    }
   };
 
   return (
@@ -327,15 +207,13 @@ const App: React.FC = () => {
             <div className="flex items-center gap-8">
               <div>
                 <h1 className="text-2xl font-bold text-white">Auvion Dashboard</h1>
-                <p className="text-sm text-slate-400">Projekt- und Scoring-Management</p>
+                <p className="text-sm text-slate-400">Projekt- & Scoring-Management</p>
               </div>
-              
+
               {/* Navigation */}
               <nav className="hidden md:flex gap-1">
                 {[
                   { label: '📊 Dashboard', page: 'dashboard' as PageType },
-                  { label: '📈 Benchmarking', page: 'benchmark' as PageType },
-                  { label: '⚙️ Einstellungen', page: 'settings' as PageType },
                 ].map(({ label, page }) => (
                   <button
                     key={page}
@@ -361,6 +239,11 @@ const App: React.FC = () => {
                   + Neues Projekt
                 </button>
               )}
+              {projects.length > 0 && (
+                <span className="text-xs text-slate-500">
+                  {projects.length} Projekt{projects.length !== 1 ? 'e' : ''}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -370,7 +253,7 @@ const App: React.FC = () => {
       <main className="max-w-7xl mx-auto px-6 py-8">
         {error && (
           <div className="mb-6 bg-red-900/20 border border-red-500/30 rounded-lg p-4 text-red-300">
-            <p className="font-medium">Fehler: {error}</p>
+            <p className="font-medium">⚠️ Fehler: {error}</p>
             <button
               onClick={refreshProjects}
               className="mt-2 text-sm underline hover:no-underline"
@@ -401,37 +284,11 @@ const App: React.FC = () => {
             {currentPage === 'details' && selectedProject && (
               <ProjectDetails
                 project={selectedProject}
-                onSave={handleUpdateProject}
-                onDelete={async (id) => {
-                  await deleteProject(id);
-                  setCurrentPage('dashboard');
+                onSave={async (project) => {
+                  // Project is already saved via auto-save in ProjectDetails
                 }}
+                onDelete={handleDeleteProject}
                 onClose={() => setCurrentPage('dashboard')}
-              />
-            )}
-
-            {currentPage === 'benchmark' && (
-              <BenchmarkPage projects={projects} />
-            )}
-
-            {currentPage === 'settings' && (
-              <SettingsPage
-                projects={projects}
-                onProjectsImported={async (imported) => {
-                  await Promise.all(
-                    projects.map(p => db.deleteProject(p.id))
-                  );
-                  for (const p of imported) {
-                    await db.createProject(p);
-                  }
-                  await refreshProjects();
-                }}
-                onDataCleared={async () => {
-                  await Promise.all(
-                    projects.map(p => db.deleteProject(p.id))
-                  );
-                  await refreshProjects();
-                }}
               />
             )}
 
@@ -459,7 +316,7 @@ const App: React.FC = () => {
       {/* Footer */}
       <footer className="border-t border-slate-700/50 bg-slate-800/30 mt-16">
         <div className="max-w-7xl mx-auto px-6 py-4 text-center text-sm text-slate-500">
-          <p>© 2024 Auvion Dashboard • Built with React + TypeScript + Recharts</p>
+          <p>© 2024 Auvion Dashboard • Phase 1: CRUD + Scoring • Built with React + TypeScript</p>
         </div>
       </footer>
     </div>

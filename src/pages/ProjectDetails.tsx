@@ -1,13 +1,14 @@
 /**
  * Project details page
- * Full edit view for a single project with scoring
+ * Full edit view for a single project with auto-save and real-time scoring
  */
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { Project, ProjectMetrics } from '../../shared/types';
 import { ProjectDetailsProps } from '../types';
-import ScoringPanel, { calculateOverallScore } from '../components/ScoringPanel';
-import { useDashboard } from '../App';
+import ScoringPanel from '../components/ScoringPanel';
+import { calculateScore, getTierFromScore, getTierConfig, getScoreInterpretation } from '../services/scoring-engine';
+import { db } from '../services/db';
 
 const ProjectDetails: React.FC<ProjectDetailsProps> = ({
   project: initialProject,
@@ -15,47 +16,61 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
   onDelete,
   onClose,
 }) => {
-  const { updateProject, deleteProject } = useDashboard();
   const [project, setProject] = useState<Project>(initialProject);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [lastSaved, setLastSaved] = useState<Date | null>(null);
+  const [autoSaveTimer, setAutoSaveTimer] = useState<NodeJS.Timeout | null>(null);
 
   // Update overall score when metrics change
   const updateMetrics = useCallback((metrics: ProjectMetrics) => {
+    const newScore = calculateScore(metrics);
+    const newTier = getTierFromScore(newScore);
     setProject(prev => ({
       ...prev,
       metrics,
-      overallScore: calculateOverallScore(metrics),
+      overallScore: newScore,
+      tier: newTier,
+      updatedAt: new Date().toISOString(),
     }));
   }, []);
 
-  // Determine tier based on overall score
-  const suggestedTier = useMemo(() => {
-    const score = project.overallScore;
-    if (score >= 75) return 'Skalieren';
-    if (score >= 60) return 'Ausbauen';
-    if (score >= 40) return 'Beobachten';
-    return 'Einstellen';
-  }, [project.overallScore]);
+  // Auto-save when changes are made (debounced)
+  useEffect(() => {
+    if (!isEditing || project.id === initialProject.id && JSON.stringify(project) === JSON.stringify(initialProject)) {
+      return;
+    }
 
-  // Handle save
-  const handleSave = async () => {
+    // Clear existing timer
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+    }
+
+    // Set new auto-save timer (3 seconds after last change)
+    const timer = setTimeout(() => {
+      handleAutoSave();
+    }, 3000);
+
+    setAutoSaveTimer(timer);
+
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [project, isEditing]);
+
+  // Auto-save handler
+  const handleAutoSave = async () => {
+    if (!isEditing) return;
+
     try {
       setError(null);
       setIsSaving(true);
-      
-      // Validate required fields
-      if (!project.name.trim()) {
-        throw new Error('Projektname ist erforderlich');
-      }
-      if (!project.description.trim()) {
-        throw new Error('Projektbeschreibung ist erforderlich');
-      }
 
-      await updateProject(project.id, {
+      // Update via database
+      await db.updateProject(project.id, {
         name: project.name,
         description: project.description,
         metrics: project.metrics,
@@ -64,10 +79,47 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
         status: project.status,
         tags: project.tags,
         notes: project.notes,
-        updatedAt: new Date().toISOString(),
       });
 
-      setSuccess('Projekt erfolgreich gespeichert');
+      setLastSaved(new Date());
+      setSuccess('✓ Automatisch gespeichert');
+      setTimeout(() => setSuccess(null), 2000);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Fehler beim Speichern';
+      setError(message);
+      console.error('Auto-save failed:', err);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Manual save handler
+  const handleSave = async () => {
+    try {
+      setError(null);
+      setIsSaving(true);
+
+      // Validate required fields
+      if (!project.name.trim()) {
+        throw new Error('Projektname ist erforderlich');
+      }
+      if (!project.description.trim()) {
+        throw new Error('Projektbeschreibung ist erforderlich');
+      }
+
+      await db.updateProject(project.id, {
+        name: project.name,
+        description: project.description,
+        metrics: project.metrics,
+        overallScore: project.overallScore,
+        tier: project.tier,
+        status: project.status,
+        tags: project.tags,
+        notes: project.notes,
+      });
+
+      setLastSaved(new Date());
+      setSuccess('✓ Projekt erfolgreich gespeichert');
       setIsEditing(false);
 
       // Clear success message after 3 seconds
@@ -80,13 +132,13 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
     }
   };
 
-  // Handle delete
+  // Delete handler
   const handleDelete = async () => {
     try {
       setError(null);
       setIsSaving(true);
-      await deleteProject(project.id);
-      setSuccess('Projekt gelöscht');
+      await db.deleteProject(project.id);
+      setSuccess('✓ Projekt gelöscht');
       setTimeout(() => onClose(), 1000);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Fehler beim Löschen';
@@ -97,15 +149,8 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
     }
   };
 
-  // Tier display configuration
-  const tierConfig = {
-    'Skalieren': { bg: 'green-900/30', border: 'green-500/50', text: 'green-300', icon: '🚀' },
-    'Ausbauen': { bg: 'yellow-900/30', border: 'yellow-500/50', text: 'yellow-300', icon: '📈' },
-    'Beobachten': { bg: 'gray-900/30', border: 'gray-500/50', text: 'gray-300', icon: '👁️' },
-    'Einstellen': { bg: 'red-900/30', border: 'red-500/50', text: 'red-300', icon: '🛑' },
-  };
-
-  const currentTierConfig = tierConfig[project.tier];
+  const tierConfig = getTierConfig(project.tier);
+  const scoreInterpretation = useMemo(() => getScoreInterpretation(project.overallScore), [project.overallScore]);
 
   return (
     <div className="space-y-6">
@@ -124,10 +169,12 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
               onClick={() => {
                 setProject(initialProject);
                 setIsEditing(false);
+                setError(null);
+                setSuccess(null);
               }}
               className="px-4 py-2 bg-slate-800/50 border border-slate-700/50 text-slate-300 rounded-lg hover:bg-slate-700/50 transition-colors"
             >
-              Abbrechen
+              ✕ Verwerfen
             </button>
           )}
           <button
@@ -160,7 +207,7 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
       )}
       {success && (
         <div className="bg-green-900/20 border border-green-500/30 rounded-lg p-4 text-green-300 text-sm">
-          ✓ {success}
+          {success}
         </div>
       )}
 
@@ -219,120 +266,108 @@ const ProjectDetails: React.FC<ProjectDetailsProps> = ({
               <input
                 type="text"
                 value={project.tags.join(', ')}
-                onChange={(e) => setProject({ ...project, tags: e.target.value.split(',').map(t => t.trim()) })}
+                onChange={(e) => setProject({ ...project, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean) })}
                 disabled={!isEditing}
-                placeholder="Komma-getrennt"
-                className="w-full bg-slate-700/50 border border-slate-600/50 rounded px-3 py-2 text-white placeholder-slate-500 disabled:opacity-50 focus:outline-none focus:border-blue-500/50 text-sm"
+                placeholder="z.B. automation, cloud"
+                className="w-full bg-slate-700/50 border border-slate-600/50 rounded px-3 py-2 text-white placeholder-slate-500 disabled:opacity-50 focus:outline-none focus:border-blue-500/50"
               />
             </div>
           </div>
 
-          {/* Tier card */}
-          <div className={`bg-${currentTierConfig.bg} border border-${currentTierConfig.border} rounded-lg p-6 backdrop-blur-sm`}>
-            <p className="text-xs font-semibold text-slate-400 uppercase mb-3">Kategorie</p>
-            <div className="space-y-2">
-              {isEditing && (
-                <div className="space-y-2 mb-3">
-                  {(['Skalieren', 'Ausbauen', 'Beobachten', 'Einstellen'] as const).map(tier => (
-                    <label key={tier} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        checked={project.tier === tier}
-                        onChange={() => setProject({ ...project, tier })}
-                        className="w-4 h-4"
-                      />
-                      <span className="text-sm">{tierConfig[tier].icon} {tier}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-2xl">{currentTierConfig.icon}</span>
-                <p className={`text-lg font-bold text-${currentTierConfig.text}`}>
-                  {project.tier}
-                </p>
-              </div>
-              <p className="text-xs text-slate-400">
-                Vorschlag: <span className="font-semibold">{suggestedTier}</span>
-                {suggestedTier !== project.tier && (
-                  <button
-                    onClick={() => setProject({ ...project, tier: suggestedTier })}
-                    disabled={!isEditing}
-                    className="ml-2 text-blue-300 hover:underline disabled:opacity-50"
-                  >
-                    Anwenden
-                  </button>
-                )}
+          {/* Score summary card */}
+          <div className={`bg-gradient-to-br ${tierConfig.bg} border ${tierConfig.border} rounded-lg p-6 backdrop-blur-sm`}>
+            <div className="text-center">
+              <p className={`text-sm font-semibold ${tierConfig.text} uppercase tracking-wider mb-2`}>
+                {tierConfig.label}
               </p>
+              <p className="text-4xl font-bold text-white mb-2">{Math.round(project.overallScore)}</p>
+              <p className="text-xs text-slate-400">/100</p>
+              <p className="text-xs text-slate-500 mt-3 italic">{scoreInterpretation}</p>
             </div>
           </div>
 
-          {/* Created/Updated dates */}
-          <div className="bg-slate-800/40 border border-slate-700/40 rounded-lg p-4 text-xs text-slate-500">
-            <p className="mb-2">Erstellt: {new Date(project.createdAt).toLocaleDateString('de-DE')}</p>
-            <p>Aktualisiert: {new Date(project.updatedAt).toLocaleDateString('de-DE')}</p>
+          {/* Metadata card */}
+          <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-4 space-y-3 text-sm">
+            <div>
+              <p className="text-xs text-slate-400 uppercase font-semibold">Erstellt</p>
+              <p className="text-slate-300">{new Date(project.createdAt).toLocaleDateString('de-DE')}</p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-400 uppercase font-semibold">Aktualisiert</p>
+              <p className="text-slate-300">{new Date(project.updatedAt).toLocaleDateString('de-DE')}</p>
+            </div>
+            {lastSaved && (
+              <div>
+                <p className="text-xs text-slate-400 uppercase font-semibold">Zuletzt gespeichert</p>
+                <p className="text-green-300">{lastSaved.toLocaleTimeString('de-DE')}</p>
+              </div>
+            )}
+            {isEditing && isSaving && (
+              <div>
+                <p className="text-xs text-slate-400 uppercase font-semibold">Status</p>
+                <p className="text-yellow-300">⏳ Wird gespeichert...</p>
+              </div>
+            )}
           </div>
 
           {/* Delete button */}
-          {isEditing && (
+          {!isEditing && (
             <button
               onClick={() => setDeleteConfirm(true)}
-              className="w-full px-4 py-2 bg-red-900/30 border border-red-500/50 text-red-300 rounded-lg hover:bg-red-900/50 transition-colors font-medium"
+              className="w-full px-4 py-2 bg-red-600/30 border border-red-500/50 text-red-300 rounded-lg hover:bg-red-600/50 transition-colors font-medium"
             >
               🗑️ Projekt löschen
             </button>
           )}
         </div>
 
-        {/* Right column - Scoring */}
-        <div className="lg:col-span-2">
-          <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 backdrop-blur-sm">
-            <ScoringPanel
-              metrics={project.metrics}
-              onChange={updateMetrics}
-              readOnly={!isEditing}
-            />
-          </div>
-
-          {/* Notes */}
-          <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 backdrop-blur-sm mt-6">
-            <label className="block text-xs font-semibold text-slate-400 uppercase mb-3">
-              Notizen
-            </label>
-            <textarea
-              value={project.notes}
-              onChange={(e) => setProject({ ...project, notes: e.target.value })}
-              disabled={!isEditing}
-              rows={4}
-              placeholder="Interne Notizen, Beobachtungen, nächste Schritte..."
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded px-3 py-2 text-white placeholder-slate-500 disabled:opacity-50 focus:outline-none focus:border-blue-500/50 resize-none"
-            />
-          </div>
+        {/* Right column - Scoring panel */}
+        <div className="lg:col-span-2 bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 backdrop-blur-sm">
+          <h3 className="text-lg font-semibold text-white mb-6">Scoring & Bewertung</h3>
+          <ScoringPanel
+            metrics={project.metrics}
+            onChange={updateMetrics}
+            readOnly={!isEditing}
+          />
         </div>
+      </div>
+
+      {/* Notes section */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h3 className="text-lg font-semibold text-white mb-4">Notizen</h3>
+        <textarea
+          value={project.notes}
+          onChange={(e) => setProject({ ...project, notes: e.target.value })}
+          disabled={!isEditing}
+          placeholder="Interne Notizen, Beobachtungen, nächste Schritte..."
+          rows={5}
+          className="w-full bg-slate-700/50 border border-slate-600/50 rounded px-4 py-3 text-white placeholder-slate-500 disabled:opacity-50 focus:outline-none focus:border-blue-500/50 resize-none"
+        />
       </div>
 
       {/* Delete confirmation modal */}
       {deleteConfirm && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
-          <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 max-w-md">
-            <h2 className="text-xl font-bold text-white mb-4">Projekt löschen?</h2>
-            <p className="text-slate-300 mb-6">
-              Sind Sie sicher, dass Sie das Projekt "{project.name}" löschen möchten?
+          <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 max-w-sm mx-4">
+            <h3 className="text-lg font-bold text-white mb-3">Projekt löschen?</h3>
+            <p className="text-slate-300 text-sm mb-6">
+              Sind Sie sicher, dass Sie <span className="font-semibold">"{project.name}"</span> permanent löschen möchten? 
               Diese Aktion kann nicht rückgängig gemacht werden.
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => setDeleteConfirm(false)}
-                className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors"
+                disabled={isSaving}
+                className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors disabled:opacity-50 font-medium"
               >
                 Abbrechen
               </button>
               <button
                 onClick={handleDelete}
                 disabled={isSaving}
-                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-lg transition-colors font-medium"
+                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors disabled:opacity-50 font-medium"
               >
-                {isSaving ? '⏳' : '🗑️'} Löschen
+                {isSaving ? '⏳ Löschen...' : '🗑️ Löschen'}
               </button>
             </div>
           </div>

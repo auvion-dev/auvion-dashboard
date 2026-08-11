@@ -1,51 +1,12 @@
 /**
  * Scoring panel component
- * 8-dimensional scoring interface with sliders and visual feedback
+ * 8-dimensional scoring interface with sliders and real-time visual feedback
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { ProjectMetrics } from '../../shared/types';
 import { ScoringPanelProps, ScoringDimensionProps } from '../types';
-
-// Scoring weights (as per specification)
-const SCORING_WEIGHTS = {
-  revenue: 0.20,      // umsatz
-  roi: 0.15,          // roi
-  scalability: 0.15,  // skalierbarkeit
-  automatisierung: 0.10,
-  aufwand: 0.10,
-  entwicklungspotential: 0.10,
-  zukunftsfaehigkeit: 0.10,
-  konkurrenz: 0.10,
-};
-
-// Calculate overall score from metrics
-export const calculateOverallScore = (metrics: ProjectMetrics): number => {
-  // Normalize metrics to 0-100 scale
-  const normalized = {
-    automatisierung: metrics.automatisierung,
-    aufwand: Math.min((metrics.aufwand / 40) * 100, 100), // 40h = 100%
-    umsatz: Math.min((metrics.umsatz / 100000) * 100, 100), // €100k = 100%
-    skalierbarkeit: (metrics.skalierbarkeit / 10) * 100,
-    konkurrenz: (metrics.konkurrenz / 10) * 100,
-    entwicklungspotential: (metrics.entwicklungspotential / 10) * 100,
-    zukunftsfaehigkeit: (metrics.zukunftsfaehigkeit / 10) * 100,
-    roi: metrics.roi,
-  };
-
-  // Apply weights
-  const score =
-    (normalized.automatisierung * SCORING_WEIGHTS.automatisierung) +
-    (normalized.aufwand * SCORING_WEIGHTS.aufwand) +
-    (normalized.umsatz * SCORING_WEIGHTS.revenue) +
-    (normalized.skalierbarkeit * SCORING_WEIGHTS.scalability) +
-    (normalized.konkurrenz * SCORING_WEIGHTS.automatisierung) +
-    (normalized.entwicklungspotential * SCORING_WEIGHTS.entwicklungspotential) +
-    (normalized.zukunftsfaehigkeit * SCORING_WEIGHTS.zukunftsfaehigkeit) +
-    (normalized.roi * SCORING_WEIGHTS.roi);
-
-  return Math.round(score);
-};
+import { calculateScore, getTierFromScore, getScoreInterpretation } from '../services/scoring-engine';
 
 // Individual dimension slider component
 const ScoringDimension: React.FC<ScoringDimensionProps> = ({
@@ -95,7 +56,7 @@ const ScoringDimension: React.FC<ScoringDimensionProps> = ({
           style={{
             background: readOnly
               ? undefined
-              : `linear-gradient(to right, rgb(59, 130, 246) 0%, rgb(59, 130, 246) ${percentage}%, rgb(51, 65, 85) ${percentage}%, rgb(51, 65, 85) 100%)`
+              : `linear-gradient(to right, rgb(59, 130, 246) 0%, rgb(59, 130, 246) ${percentage}%, rgb(51, 65, 85) ${percentage}%, rgb(51, 65, 85) 100%)`,
           }}
         />
       </div>
@@ -117,15 +78,19 @@ const ScoringPanel: React.FC<ScoringPanelProps> = ({ metrics, onChange, readOnly
 
   const handleMetricChange = useCallback(
     (key: keyof ProjectMetrics, value: number) => {
-      onChange({
+      const updated = {
         ...metrics,
         [key]: value,
-      });
+      };
+      onChange(updated);
     },
     [metrics, onChange]
   );
 
-  const overallScore = calculateOverallScore(metrics);
+  // Calculate overall score in real-time
+  const overallScore = useMemo(() => calculateScore(metrics), [metrics]);
+  const tier = useMemo(() => getTierFromScore(overallScore), [overallScore]);
+  const scoreInterpretation = useMemo(() => getScoreInterpretation(overallScore), [overallScore]);
 
   // Info tooltips for each dimension
   const dimensionInfo: Record<string, string> = {
@@ -141,7 +106,7 @@ const ScoringPanel: React.FC<ScoringPanelProps> = ({ metrics, onChange, readOnly
 
   return (
     <div className="space-y-6">
-      {/* Overall score card */}
+      {/* Overall score card - Real-time updating */}
       <div className="bg-gradient-to-br from-blue-900/30 to-purple-900/30 border border-blue-500/30 rounded-lg p-6 backdrop-blur-sm">
         <div className="flex justify-between items-center">
           <div>
@@ -150,7 +115,7 @@ const ScoringPanel: React.FC<ScoringPanelProps> = ({ metrics, onChange, readOnly
             </h3>
             <p className="text-4xl font-bold text-blue-300">{overallScore}</p>
             <p className="text-xs text-slate-500 mt-1">
-              Gewichtet nach Geschäftskritikalität
+              Tier: <span className="text-blue-300 font-semibold">{tier}</span>
             </p>
           </div>
           <div className="text-right">
@@ -162,11 +127,7 @@ const ScoringPanel: React.FC<ScoringPanelProps> = ({ metrics, onChange, readOnly
         {/* Score interpretation */}
         <div className="mt-4 pt-4 border-t border-slate-700/30">
           <p className="text-xs text-slate-400">
-            {overallScore >= 70
-              ? '✓ Hervorragend: Projekt hat hohes Potenzial'
-              : overallScore >= 50
-              ? '→ Gut: Projekt im mittleren Spektrum'
-              : '⚠ Prüfung: Überprüfung der Strategie empfohlen'}
+            {scoreInterpretation}
           </p>
         </div>
       </div>
@@ -351,7 +312,7 @@ const ScoringPanel: React.FC<ScoringPanelProps> = ({ metrics, onChange, readOnly
       {/* Weight info */}
       {!readOnly && (
         <div className="bg-slate-800/40 border border-slate-700/40 rounded-lg p-4">
-          <p className="text-xs text-slate-400 font-semibold uppercase mb-3">Gewichtung</p>
+          <p className="text-xs text-slate-400 font-semibold uppercase mb-3">Gewichtung der Faktoren</p>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div>Umsatz: <span className="font-bold text-blue-300">20%</span></div>
             <div>ROI: <span className="font-bold text-blue-300">15%</span></div>

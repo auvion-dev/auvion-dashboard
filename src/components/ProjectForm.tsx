@@ -1,19 +1,16 @@
 /**
  * Project creation/edit form component
- * Handles title, description, investment, and hourly rate inputs
+ * Handles project metadata and metric inputs with real-time scoring
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Project, ProjectMetrics } from '../../shared/types';
+import { calculateScore, getTierFromScore } from '../services/scoring-engine';
+import ScoringPanel from './ScoringPanel';
 
 export interface ProjectFormData {
   name: string;
   description: string;
-  investment?: {
-    upfrontCost: number;
-    monthlyMaintenance: number;
-  };
-  hourlyRate?: number;
   metrics: ProjectMetrics;
   status: 'active' | 'archived' | 'paused';
   tags: string[];
@@ -36,11 +33,6 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
   const [formData, setFormData] = useState<ProjectFormData>({
     name: initialProject?.name || '',
     description: initialProject?.description || '',
-    investment: {
-      upfrontCost: 0,
-      monthlyMaintenance: 0,
-    },
-    hourlyRate: 50,
     metrics: initialProject?.metrics || getDefaultMetrics(),
     status: initialProject?.status || 'active',
     tags: initialProject?.tags || [],
@@ -50,33 +42,18 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
+  // Calculate score in real-time
+  const calculatedScore = useMemo(() => calculateScore(formData.metrics), [formData.metrics]);
+  const calculatedTier = useMemo(() => getTierFromScore(calculatedScore), [calculatedScore]);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-
-    if (name.startsWith('investment.')) {
-      const key = name.split('.')[1] as keyof typeof formData.investment;
-      setFormData(prev => ({
-        ...prev,
-        investment: {
-          ...prev.investment!,
-          [key]: parseFloat(value) || 0,
-        },
-      }));
-    } else if (name.startsWith('metrics.')) {
-      const key = name.split('.')[1] as keyof ProjectMetrics;
-      setFormData(prev => ({
-        ...prev,
-        metrics: {
-          ...prev.metrics,
-          [key]: parseFloat(value) || 0,
-        },
-      }));
-    } else {
-      setFormData(prev => ({
-        ...prev,
-        [name]: name === 'tags' ? value.split(',').map(t => t.trim()).filter(Boolean) : value,
-      }));
-    }
+    setFormData(prev => ({
+      ...prev,
+      [name]: name === 'tags' 
+        ? value.split(',').map(t => t.trim()).filter(Boolean) 
+        : value,
+    }));
 
     // Clear error for this field
     if (errors[name]) {
@@ -86,6 +63,13 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
         return newErrors;
       });
     }
+  };
+
+  const handleMetricsChange = (metrics: ProjectMetrics) => {
+    setFormData(prev => ({
+      ...prev,
+      metrics,
+    }));
   };
 
   const validateForm = (): boolean => {
@@ -116,7 +100,7 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-8">
       {/* Basic Information */}
       <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 space-y-4">
         <h3 className="text-lg font-semibold text-white">Grundinformationen</h3>
@@ -159,178 +143,68 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
           {errors.description && <p className="text-red-300 text-sm mt-1">{errors.description}</p>}
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Status
-          </label>
-          <select
-            name="status"
-            value={formData.status}
-            onChange={handleChange}
-            className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-blue-500/50"
-          >
-            <option value="active">🟢 Aktiv</option>
-            <option value="paused">🟡 Pausiert</option>
-            <option value="archived">⚪ Archiviert</option>
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium text-slate-300 mb-2">
-            Tags (komma-getrennt)
-          </label>
-          <input
-            type="text"
-            name="tags"
-            value={formData.tags.join(', ')}
-            onChange={handleChange}
-            placeholder="z.B. automation, cloud, scaling"
-            className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-          />
-        </div>
-      </div>
-
-      {/* Investment & Metrics */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Investment Section */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 space-y-4">
-          <h3 className="text-lg font-semibold text-white">Investitionen</h3>
-
+        <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-2">
-              Einmalige Kosten (€)
+              Status
             </label>
-            <input
-              type="number"
-              name="investment.upfrontCost"
-              value={formData.investment?.upfrontCost || 0}
+            <select
+              name="status"
+              value={formData.status}
               onChange={handleChange}
-              placeholder="0"
-              min="0"
-              step="100"
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-            />
+              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white focus:outline-none focus:border-blue-500/50"
+            >
+              <option value="active">🟢 Aktiv</option>
+              <option value="paused">🟡 Pausiert</option>
+              <option value="archived">⚪ Archiviert</option>
+            </select>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-2">
-              Monatliche Kosten (€)
+              Tags (komma-getrennt)
             </label>
             <input
-              type="number"
-              name="investment.monthlyMaintenance"
-              value={formData.investment?.monthlyMaintenance || 0}
+              type="text"
+              name="tags"
+              value={formData.tags.join(', ')}
               onChange={handleChange}
-              placeholder="0"
-              min="0"
-              step="10"
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">
-              Stundensatz (€/h)
-            </label>
-            <input
-              type="number"
-              name="hourlyRate"
-              value={formData.hourlyRate || 50}
-              onChange={handleChange}
-              placeholder="50"
-              min="0"
-              step="5"
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-            />
-          </div>
-        </div>
-
-        {/* Quick Metrics */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 space-y-4">
-          <h3 className="text-lg font-semibold text-white">Kennzahlen</h3>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">
-              Monatlicher Umsatz (€)
-            </label>
-            <input
-              type="number"
-              name="metrics.umsatz"
-              value={formData.metrics.umsatz}
-              onChange={handleChange}
-              placeholder="0"
-              min="0"
-              step="100"
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">
-              Aufwand (Stunden/Monat)
-            </label>
-            <input
-              type="number"
-              name="metrics.aufwand"
-              value={formData.metrics.aufwand}
-              onChange={handleChange}
-              placeholder="0"
-              min="0"
-              step="1"
-              className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">
-              Automatisierung (%)
-            </label>
-            <input
-              type="number"
-              name="metrics.automatisierung"
-              value={formData.metrics.automatisierung}
-              onChange={handleChange}
-              placeholder="0"
-              min="0"
-              max="100"
-              step="5"
+              placeholder="z.B. automation, cloud"
               className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50"
             />
           </div>
         </div>
       </div>
 
-      {/* Rating Dimensions */}
-      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6 space-y-4">
-        <h3 className="text-lg font-semibold text-white">Bewertungen (1-10)</h3>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            { key: 'skalierbarkeit', label: 'Skalierbarkeit', icon: '📈' },
-            { key: 'konkurrenz', label: 'Konkurrenz', icon: '🏆' },
-            { key: 'entwicklungspotential', label: 'Potential', icon: '🚀' },
-            { key: 'zukunftsfaehigkeit', label: 'Zukunft', icon: '🔮' },
-          ].map(({ key, label, icon }) => (
-            <div key={key}>
-              <label className="block text-sm font-medium text-slate-300 mb-2">
-                {icon} {label}
-              </label>
-              <input
-                type="number"
-                name={`metrics.${key}`}
-                value={formData.metrics[key as keyof ProjectMetrics]}
-                onChange={handleChange}
-                min="1"
-                max="10"
-                step="1"
-                className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50 text-center"
-              />
+      {/* Scoring Panel - Real-time Updates */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h3 className="text-lg font-semibold text-white mb-6">Scoring & Bewertung</h3>
+        <ScoringPanel 
+          metrics={formData.metrics} 
+          onChange={handleMetricsChange}
+          readOnly={false}
+        />
+        
+        {/* Score summary */}
+        <div className="mt-6 pt-6 border-t border-slate-700/30">
+          <div className="grid grid-cols-3 gap-4">
+            <div className="bg-slate-900/40 rounded-lg p-4">
+              <p className="text-xs text-slate-400 uppercase font-semibold mb-1">Score</p>
+              <p className="text-3xl font-bold text-blue-300">{calculatedScore}</p>
             </div>
-          ))}
+            <div className="bg-slate-900/40 rounded-lg p-4">
+              <p className="text-xs text-slate-400 uppercase font-semibold mb-1">Tier</p>
+              <p className="text-lg font-bold text-yellow-300">{calculatedTier}</p>
+            </div>
+            <div className="bg-slate-900/40 rounded-lg p-4">
+              <p className="text-xs text-slate-400 uppercase font-semibold mb-1">Status</p>
+              <p className="text-lg font-bold text-green-300">{formData.status}</p>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Notes */}
+      {/* Notes Section */}
       <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
         <label className="block text-sm font-medium text-slate-300 mb-2">
           Notizen
@@ -340,7 +214,7 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
           value={formData.notes}
           onChange={handleChange}
           placeholder="Interne Notizen, Beobachtungen, nächste Schritte..."
-          rows={3}
+          rows={4}
           className="w-full bg-slate-700/50 border border-slate-600/50 rounded-lg px-4 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/50 resize-none"
         />
       </div>
@@ -357,9 +231,9 @@ const ProjectForm: React.FC<ProjectFormProps> = ({
         <button
           type="submit"
           disabled={submitting || isLoading}
-          className="flex-1 px-4 py-2 bg-blue-600/50 border border-blue-500/50 text-blue-300 rounded-lg hover:bg-blue-600/70 disabled:opacity-50 transition-colors font-medium"
+          className="flex-1 px-4 py-3 bg-blue-600/50 border border-blue-500/50 text-blue-300 rounded-lg hover:bg-blue-600/70 disabled:opacity-50 transition-colors font-medium"
         >
-          {submitting || isLoading ? '⏳ Speichern...' : '✓ Speichern'}
+          {submitting || isLoading ? '⏳ Speichern...' : '✓ Speichern & Schließen'}
         </button>
       </div>
     </form>

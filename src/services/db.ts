@@ -1,7 +1,7 @@
 /**
  * Database adapter
  * Abstracts Electron IPC and localStorage for browser-based fallback
- * Provides CRUD operations for projects and scoring configuration
+ * Provides full CRUD operations for projects
  */
 
 import { Project, ProjectMetrics, Scoring, DatabaseAdapter } from '../../shared/types';
@@ -15,17 +15,19 @@ const generateId = (): string => {
 const DEFAULT_HOURLY_RATE = parseInt(process.env.VITE_DEFAULT_HOURLY_RATE || '50');
 
 // Detect if we're in Electron or browser
-const isElectron = () => {
-  return typeof window !== 'undefined' && typeof window.electron !== 'undefined';
+const isElectron = (): boolean => {
+  return typeof window !== 'undefined' && 
+         (window as any).electron !== undefined &&
+         typeof (window as any).electron.ipcRenderer !== 'undefined';
 };
 
 // IPC-based adapter for Electron main process
 class ElectronDatabaseAdapter implements DatabaseAdapter {
   async getProjects(): Promise<Project[]> {
     try {
-      return await window.electron.ipcRenderer.invoke('db:getProjects');
+      return await (window as any).electron.ipcRenderer.invoke('db:getProjects');
     } catch (error) {
-      console.error('IPC error:', error);
+      console.error('IPC error (getProjects):', error);
       // Fallback to localStorage
       return this.getProjectsFromLocalStorage();
     }
@@ -33,7 +35,7 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
 
   async getProject(id: string): Promise<Project | null> {
     try {
-      return await window.electron.ipcRenderer.invoke('db:getProject', id);
+      return await (window as any).electron.ipcRenderer.invoke('db:getProject', id);
     } catch (error) {
       const projects = this.getProjectsFromLocalStorage();
       return projects.find(p => p.id === id) || null;
@@ -49,7 +51,7 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
     };
 
     try {
-      return await window.electron.ipcRenderer.invoke('db:createProject', newProject);
+      return await (window as any).electron.ipcRenderer.invoke('db:createProject', newProject);
     } catch (error) {
       // Fallback to localStorage
       this.saveProjectToLocalStorage(newProject);
@@ -58,14 +60,14 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
   }
 
   async updateProject(id: string, updates: Partial<Project>): Promise<Project> {
-    const updated = {
+    const updated: Project = {
       ...updates,
       id,
       updatedAt: new Date().toISOString(),
     } as Project;
 
     try {
-      return await window.electron.ipcRenderer.invoke('db:updateProject', id, updated);
+      return await (window as any).electron.ipcRenderer.invoke('db:updateProject', id, updated);
     } catch (error) {
       // Fallback to localStorage
       this.updateProjectInLocalStorage(id, updated);
@@ -75,7 +77,7 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
 
   async deleteProject(id: string): Promise<void> {
     try {
-      await window.electron.ipcRenderer.invoke('db:deleteProject', id);
+      await (window as any).electron.ipcRenderer.invoke('db:deleteProject', id);
     } catch (error) {
       // Fallback to localStorage
       this.deleteProjectFromLocalStorage(id);
@@ -84,7 +86,7 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
 
   async getScoring(): Promise<Scoring> {
     try {
-      return await window.electron.ipcRenderer.invoke('db:getScoring');
+      return await (window as any).electron.ipcRenderer.invoke('db:getScoring');
     } catch (error) {
       return this.getDefaultScoring();
     }
@@ -92,7 +94,7 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
 
   async updateScoring(scoring: Scoring): Promise<void> {
     try {
-      await window.electron.ipcRenderer.invoke('db:updateScoring', scoring);
+      await (window as any).electron.ipcRenderer.invoke('db:updateScoring', scoring);
     } catch (error) {
       console.error('Failed to update scoring:', error);
     }
@@ -103,29 +105,42 @@ class ElectronDatabaseAdapter implements DatabaseAdapter {
     try {
       const data = localStorage.getItem('auvion_projects');
       return data ? JSON.parse(data) : [];
-    } catch {
+    } catch (error) {
+      console.error('Failed to read from localStorage:', error);
       return [];
     }
   }
 
   private saveProjectToLocalStorage(project: Project): void {
-    const projects = this.getProjectsFromLocalStorage();
-    projects.push(project);
-    localStorage.setItem('auvion_projects', JSON.stringify(projects));
+    try {
+      const projects = this.getProjectsFromLocalStorage();
+      projects.push(project);
+      localStorage.setItem('auvion_projects', JSON.stringify(projects));
+    } catch (error) {
+      console.error('Failed to save to localStorage:', error);
+    }
   }
 
   private updateProjectInLocalStorage(id: string, updated: Partial<Project>): void {
-    const projects = this.getProjectsFromLocalStorage();
-    const index = projects.findIndex(p => p.id === id);
-    if (index !== -1) {
-      projects[index] = { ...projects[index], ...updated };
-      localStorage.setItem('auvion_projects', JSON.stringify(projects));
+    try {
+      const projects = this.getProjectsFromLocalStorage();
+      const index = projects.findIndex(p => p.id === id);
+      if (index !== -1) {
+        projects[index] = { ...projects[index], ...updated };
+        localStorage.setItem('auvion_projects', JSON.stringify(projects));
+      }
+    } catch (error) {
+      console.error('Failed to update localStorage:', error);
     }
   }
 
   private deleteProjectFromLocalStorage(id: string): void {
-    const projects = this.getProjectsFromLocalStorage().filter(p => p.id !== id);
-    localStorage.setItem('auvion_projects', JSON.stringify(projects));
+    try {
+      const projects = this.getProjectsFromLocalStorage().filter(p => p.id !== id);
+      localStorage.setItem('auvion_projects', JSON.stringify(projects));
+    } catch (error) {
+      console.error('Failed to delete from localStorage:', error);
+    }
   }
 
   private getDefaultScoring(): Scoring {
@@ -161,8 +176,13 @@ class LocalStorageDatabaseAdapter implements DatabaseAdapter {
   }
 
   async getProject(id: string): Promise<Project | null> {
-    const projects = await this.getProjects();
-    return projects.find(p => p.id === id) || null;
+    try {
+      const projects = await this.getProjects();
+      return projects.find(p => p.id === id) || null;
+    } catch (error) {
+      console.error('Failed to get project:', error);
+      return null;
+    }
   }
 
   async createProject(project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>): Promise<Project> {
@@ -173,38 +193,51 @@ class LocalStorageDatabaseAdapter implements DatabaseAdapter {
       updatedAt: new Date().toISOString(),
     };
 
-    const projects = await this.getProjects();
-    projects.push(newProject);
-    localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(projects));
-
-    return newProject;
+    try {
+      const projects = await this.getProjects();
+      projects.push(newProject);
+      localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(projects));
+      return newProject;
+    } catch (error) {
+      console.error('Failed to create project:', error);
+      throw new Error('Fehler beim Erstellen des Projekts');
+    }
   }
 
   async updateProject(id: string, updates: Partial<Project>): Promise<Project> {
-    const projects = await this.getProjects();
-    const index = projects.findIndex(p => p.id === id);
+    try {
+      const projects = await this.getProjects();
+      const index = projects.findIndex(p => p.id === id);
 
-    if (index === -1) {
-      throw new Error(`Project with id ${id} not found`);
+      if (index === -1) {
+        throw new Error(`Projekt mit ID ${id} nicht gefunden`);
+      }
+
+      const updated: Project = {
+        ...projects[index],
+        ...updates,
+        id,
+        updatedAt: new Date().toISOString(),
+      };
+
+      projects[index] = updated;
+      localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(projects));
+      return updated;
+    } catch (error) {
+      console.error('Failed to update project:', error);
+      throw error instanceof Error ? error : new Error('Fehler beim Aktualisieren des Projekts');
     }
-
-    const updated: Project = {
-      ...projects[index],
-      ...updates,
-      id,
-      updatedAt: new Date().toISOString(),
-    };
-
-    projects[index] = updated;
-    localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(projects));
-
-    return updated;
   }
 
   async deleteProject(id: string): Promise<void> {
-    const projects = await this.getProjects();
-    const filtered = projects.filter(p => p.id !== id);
-    localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(filtered));
+    try {
+      const projects = await this.getProjects();
+      const filtered = projects.filter(p => p.id !== id);
+      localStorage.setItem(this.PROJECTS_KEY, JSON.stringify(filtered));
+    } catch (error) {
+      console.error('Failed to delete project:', error);
+      throw new Error('Fehler beim Löschen des Projekts');
+    }
   }
 
   async getScoring(): Promise<Scoring> {
@@ -217,7 +250,12 @@ class LocalStorageDatabaseAdapter implements DatabaseAdapter {
   }
 
   async updateScoring(scoring: Scoring): Promise<void> {
-    localStorage.setItem(this.SCORING_KEY, JSON.stringify(scoring));
+    try {
+      localStorage.setItem(this.SCORING_KEY, JSON.stringify(scoring));
+    } catch (error) {
+      console.error('Failed to update scoring:', error);
+      throw new Error('Fehler beim Speichern der Bewertungsgewichte');
+    }
   }
 
   private getDefaultScoring(): Scoring {

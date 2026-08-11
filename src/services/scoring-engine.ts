@@ -1,216 +1,113 @@
 /**
- * Scoring service and tier assignment
- * Real-time score calculation with proper weighting
+ * Scoring calculations and tier determination
+ * Centralized scoring logic for consistent calculations across components
  */
 
-import { Project, ProjectMetrics } from '../../shared/types';
+import { ProjectMetrics, Project } from '../../shared/types';
 
-// Scoring weights per specification
+// Scoring weights (as per specification)
 export const SCORING_WEIGHTS = {
-  automatisierung: 0.10,   // 10%
-  aufwand: 0.10,           // 10%
-  umsatz: 0.20,            // 20% (revenue)
-  skalierbarkeit: 0.15,    // 15% (scalability)
-  konkurrenz: 0.10,        // 10% (competition)
-  entwicklungspotential: 0.10, // 10% (dev potential)
-  zukunftsfaehigkeit: 0.10,    // 10% (future readiness)
-  roi: 0.15,               // 15%
+  automatisierung: 0.10,
+  aufwand: 0.10,
+  umsatz: 0.20,
+  skalierbarkeit: 0.15,
+  konkurrenz: 0.10,
+  entwicklungspotential: 0.10,
+  zukunftsfaehigkeit: 0.10,
+  roi: 0.15,
 } as const;
 
-// Verify weights sum to 1.0
-const weightSum = Object.values(SCORING_WEIGHTS).reduce((a, b) => a + b, 0);
-if (Math.abs(weightSum - 1.0) > 0.001) {
-  console.warn(`[scoring] Weights sum to ${weightSum}, expected 1.0`);
-}
+/**
+ * Normalize metrics to 0-100 scale for scoring calculation
+ */
+export const normalizeMetrics = (metrics: ProjectMetrics) => ({
+  automatisierung: metrics.automatisierung, // already %
+  aufwand: Math.min((metrics.aufwand / 40) * 100, 100), // 40h = 100%
+  umsatz: Math.min((metrics.umsatz / 100000) * 100, 100), // €100k = 100%
+  skalierbarkeit: (metrics.skalierbarkeit / 10) * 100,
+  konkurrenz: (metrics.konkurrenz / 10) * 100,
+  entwicklungspotential: (metrics.entwicklungspotential / 10) * 100,
+  zukunftsfaehigkeit: (metrics.zukunftsfaehigkeit / 10) * 100,
+  roi: metrics.roi, // already %
+});
 
 /**
- * Normalize metric to 0-100 scale for scoring
- * Each metric has its own normalization strategy
+ * Calculate overall score from metrics
  */
-export const normalizeMetric = (
-  key: keyof ProjectMetrics,
-  value: number
-): number => {
-  // Clamp to reasonable bounds
-  const clamp = (v: number, min = 0, max = 100): number =>
-    Math.min(Math.max(v, min), max);
+export const calculateScore = (metrics: ProjectMetrics): number => {
+  const normalized = normalizeMetrics(metrics);
 
-  switch (key) {
-    case 'automatisierung':
-      // Already in percentage (0-100)
-      return clamp(value, 0, 100) / 100;
-
-    case 'aufwand':
-      // Hours per month: normalize inversely (less is better)
-      // 40h = 100%, 0h = 0%
-      return Math.max(0, 1 - clamp(value / 40, 0, 1));
-
-    case 'umsatz':
-      // Revenue in EUR: log scale for better distribution
-      // €100k = 100%, €1 = ~10%
-      if (value <= 0) return 0;
-      return clamp(Math.log10(1 + value) / Math.log10(100001), 0, 1);
-
-    case 'roi':
-      // ROI as percentage: normalize to 0-100 range
-      // 100% = 100 points
-      return clamp(value / 100, 0, 1);
-
-    case 'skalierbarkeit':
-    case 'konkurrenz':
-    case 'entwicklungspotential':
-    case 'zukunftsfaehigkeit':
-      // 1-10 ratings: normalize to 0-100
-      // 10 = 100, 1 = 0
-      return clamp((value - 1) / 9, 0, 1);
-
-    default:
-      return 0;
-  }
-};
-
-/**
- * Calculate overall project score (0-100)
- * Applies weighted scoring across all 8 dimensions
- */
-export const calculateProjectScore = (metrics: ProjectMetrics): number => {
-  // Normalize each metric
-  const normalized: Record<keyof ProjectMetrics, number> = {
-    automatisierung: normalizeMetric('automatisierung', metrics.automatisierung),
-    aufwand: normalizeMetric('aufwand', metrics.aufwand),
-    umsatz: normalizeMetric('umsatz', metrics.umsatz),
-    skalierbarkeit: normalizeMetric('skalierbarkeit', metrics.skalierbarkeit),
-    konkurrenz: normalizeMetric('konkurrenz', metrics.konkurrenz),
-    entwicklungspotential: normalizeMetric('entwicklungspotential', metrics.entwicklungspotential),
-    zukunftsfaehigkeit: normalizeMetric('zukunftsfaehigkeit', metrics.zukunftsfaehigkeit),
-    roi: normalizeMetric('roi', metrics.roi),
-  };
-
-  // Apply weights and sum
   const score =
-    (normalized.automatisierung * SCORING_WEIGHTS.automatisierung * 100) +
-    (normalized.aufwand * SCORING_WEIGHTS.aufwand * 100) +
-    (normalized.umsatz * SCORING_WEIGHTS.umsatz * 100) +
-    (normalized.skalierbarkeit * SCORING_WEIGHTS.skalierbarkeit * 100) +
-    (normalized.konkurrenz * SCORING_WEIGHTS.konkurrenz * 100) +
-    (normalized.entwicklungspotential * SCORING_WEIGHTS.entwicklungspotential * 100) +
-    (normalized.zukunftsfaehigkeit * SCORING_WEIGHTS.zukunftsfaehigkeit * 100) +
-    (normalized.roi * SCORING_WEIGHTS.roi * 100);
+    (normalized.automatisierung * SCORING_WEIGHTS.automatisierung) +
+    (normalized.aufwand * SCORING_WEIGHTS.aufwand) +
+    (normalized.umsatz * SCORING_WEIGHTS.umsatz) +
+    (normalized.skalierbarkeit * SCORING_WEIGHTS.skalierbarkeit) +
+    (normalized.konkurrenz * SCORING_WEIGHTS.konkurrenz) +
+    (normalized.entwicklungspotential * SCORING_WEIGHTS.entwicklungspotential) +
+    (normalized.zukunftsfaehigkeit * SCORING_WEIGHTS.zukunftsfaehigkeit) +
+    (normalized.roi * SCORING_WEIGHTS.roi);
 
-  return Math.round(score * 10) / 10; // Round to 1 decimal place
+  return Math.round(Math.min(Math.max(score, 0), 100));
 };
 
 /**
- * Assign tier based on score
- * Scores: 0-3 = Einstellen, 4-5 = Beobachten, 6-7 = Ausbauen, 8-10 = Skalieren
- * (Converted to 0-100 scale)
+ * Determine tier from score
  */
 export const getTierFromScore = (score: number): Project['tier'] => {
-  if (score >= 80) return 'Skalieren';    // 8-10 → 80-100
-  if (score >= 60) return 'Ausbauen';     // 6-7 → 60-79
-  if (score >= 40) return 'Beobachten';   // 4-5 → 40-59
-  return 'Einstellen';                     // 0-3 → 0-39
+  if (score >= 75) return 'Skalieren';
+  if (score >= 60) return 'Ausbauen';
+  if (score >= 40) return 'Beobachten';
+  return 'Einstellen';
 };
 
 /**
- * Get tier description in German
+ * Get tier configuration (colors, icons, labels)
  */
-export const getTierDescription = (tier: Project['tier']): string => {
-  const descriptions: Record<Project['tier'], string> = {
-    'Skalieren': 'Hochwertiges Projekt mit großem Potenzial - aktiv ausbauen und skalieren',
-    'Ausbauen': 'Gutes Projekt mit solidem Fundament - schrittweise optimieren',
-    'Beobachten': 'Projekt mit Potenzial - regelmäßig überprüfen und optimieren',
-    'Einstellen': 'Projekt mit Herausforderungen - überprüfen oder einstellen',
-  };
-  return descriptions[tier];
+export const getTierConfig = (tier: Project['tier']) => {
+  const config = {
+    'Skalieren': {
+      bg: 'green-900/30',
+      border: 'green-500/50',
+      text: 'green-300',
+      icon: '🚀',
+      label: 'Skalieren',
+      description: 'Hohes Potenzial - sofort ausbauen',
+    },
+    'Ausbauen': {
+      bg: 'yellow-900/30',
+      border: 'yellow-500/50',
+      text: 'yellow-300',
+      icon: '📈',
+      label: 'Ausbauen',
+      description: 'Gutes Potenzial - gezielt entwickeln',
+    },
+    'Beobachten': {
+      bg: 'gray-900/30',
+      border: 'gray-500/50',
+      text: 'gray-300',
+      icon: '👁️',
+      label: 'Beobachten',
+      description: 'Neutral - aktuell überwachen',
+    },
+    'Einstellen': {
+      bg: 'red-900/30',
+      border: 'red-500/50',
+      text: 'red-300',
+      icon: '🛑',
+      label: 'Einstellen',
+      description: 'Niedriges Potenzial - überprüfen',
+    },
+  } as const;
+
+  return config[tier];
 };
 
 /**
- * Get tier color for UI display
+ * Get score interpretation text
  */
-export const getTierColor = (tier: Project['tier']): string => {
-  const colors: Record<Project['tier'], string> = {
-    'Skalieren': '#10b981',   // green
-    'Ausbauen': '#f59e0b',    // amber/yellow
-    'Beobachten': '#64748b',  // slate/gray
-    'Einstellen': '#ef4444',  // red
-  };
-  return colors[tier];
-};
-
-/**
- * Get tier emoji
- */
-export const getTierEmoji = (tier: Project['tier']): string => {
-  const emojis: Record<Project['tier'], string> = {
-    'Skalieren': '🚀',
-    'Ausbauen': '📈',
-    'Beobachten': '👁️',
-    'Einstellen': '🛑',
-  };
-  return emojis[tier];
-};
-
-/**
- * Detailed breakdown of score contributions
- */
-export interface ScoreBreakdown {
-  [key: string]: {
-    raw: number;
-    normalized: number;
-    weight: number;
-    contribution: number;
-  };
-}
-
-export const getScoreBreakdown = (metrics: ProjectMetrics): ScoreBreakdown => {
-  const breakdown: ScoreBreakdown = {};
-
-  Object.entries(SCORING_WEIGHTS).forEach(([key, weight]) => {
-    const metricKey = key as keyof ProjectMetrics;
-    const rawValue = metrics[metricKey];
-    const normalized = normalizeMetric(metricKey, rawValue);
-    const contribution = normalized * weight * 100;
-
-    breakdown[key] = {
-      raw: rawValue,
-      normalized,
-      weight,
-      contribution,
-    };
-  });
-
-  return breakdown;
-};
-
-/**
- * Validate metrics
- */
-export const validateMetrics = (metrics: Partial<ProjectMetrics>): string[] => {
-  const errors: string[] = [];
-
-  if (typeof metrics.automatisierung !== 'number' || metrics.automatisierung < 0 || metrics.automatisierung > 100) {
-    errors.push('Automatisierung muss zwischen 0 und 100 liegen');
-  }
-
-  if (typeof metrics.aufwand !== 'number' || metrics.aufwand < 0) {
-    errors.push('Aufwand muss >= 0 sein');
-  }
-
-  if (typeof metrics.umsatz !== 'number' || metrics.umsatz < 0) {
-    errors.push('Umsatz muss >= 0 sein');
-  }
-
-  if (typeof metrics.roi !== 'number' || metrics.roi < 0) {
-    errors.push('ROI muss >= 0 sein');
-  }
-
-  ['skalierbarkeit', 'konkurrenz', 'entwicklungspotential', 'zukunftsfaehigkeit'].forEach(key => {
-    const value = metrics[key as keyof ProjectMetrics];
-    if (typeof value !== 'number' || value < 1 || value > 10) {
-      errors.push(`${key} muss zwischen 1 und 10 liegen`);
-    }
-  });
-
-  return errors;
+export const getScoreInterpretation = (score: number): string => {
+  if (score >= 75) return '✓ Hervorragend: Projekt hat hohes Potenzial';
+  if (score >= 60) return '→ Gut: Projekt im mittleren Spektrum';
+  if (score >= 40) return '⚠ Prüfung: Überprüfung der Strategie empfohlen';
+  return '✗ Schwach: Kritische Überprüfung erforderlich';
 };
