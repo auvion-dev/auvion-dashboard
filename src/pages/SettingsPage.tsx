@@ -1,254 +1,204 @@
 /**
- * Settings page component
- * Handles theme toggle, export/import, backup/restore, and data management
+ * Settings page component - Phase 2
+ * Theme toggle, project statistics, export/import, backup/restore
+ * All German UI labels, dark mode first, TailwindCSS
  */
 
-import React, { useState, useRef } from 'react';
-import { Project } from '../../shared/types';
-import { db } from '../services/db';
+import React, { useState, useRef } from 'react'
+import { Project } from '../../shared/types'
+import { useTheme } from '../context/ThemeContext'
+import {
+  exportProjectsJSON,
+  exportProjectsCSV,
+  downloadFile,
+  readFileAsText,
+  importProjectsJSON,
+  importProjectsCSV,
+  createBackup,
+} from '../services/export'
 
 interface SettingsPageProps {
-  projects: Project[];
-  onProjectsImported: (projects: Project[]) => Promise<void>;
-  onDataCleared: () => Promise<void>;
-}
-
-interface BackupData {
-  version: string;
-  timestamp: string;
-  projects: Project[];
+  projects: Project[]
+  onProjectsImported: (projects: Project[]) => Promise<void>
+  onDataCleared: () => Promise<void>
+  globalHourlyRate?: number
+  onHourlyRateChange?: (rate: number) => void
 }
 
 const SettingsPage: React.FC<SettingsPageProps> = ({
   projects,
   onProjectsImported,
   onDataCleared,
+  globalHourlyRate = 50,
+  onHourlyRateChange,
 }) => {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [isExporting, setIsExporting] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const [isBackingUp, setIsBackingUp] = useState(false);
-  const [isRestoring, setIsRestoring] = useState(false);
-  const [isClearing, setIsClearing] = useState(false);
-  const [clearConfirm, setClearConfirm] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { isDark, toggleTheme } = useTheme()
+  const [hourlyRate, setHourlyRate] = useState(globalHourlyRate)
+  const [isLoading, setIsLoading] = useState(false)
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const showMessage = (type: 'success' | 'error', text: string) => {
-    setMessage({ type, text });
-    setTimeout(() => setMessage(null), 4000);
-  };
+    setMessage({ type, text })
+    setTimeout(() => setMessage(null), 4000)
+  }
 
-  // Export as JSON
+  // Calculate statistics
+  const stats = {
+    projectCount: projects.length,
+    avgScore: projects.length > 0 ? (projects.reduce((sum, p) => sum + p.overallScore, 0) / projects.length).toFixed(1) : '0',
+    totalRevenue: projects.length > 0 ? projects.reduce((sum, p) => sum + (p.metrics.umsatz || 0), 0) : 0,
+  }
+
+  // Handle theme toggle
+  const handleToggleTheme = () => {
+    toggleTheme()
+    showMessage('success', isDark ? 'Wechselt zu hellem Design' : 'Wechselt zu dunklem Design')
+  }
+
+  // Handle hourly rate update
+  const handleHourlyRateChange = (newRate: number) => {
+    setHourlyRate(newRate)
+    onHourlyRateChange?.(newRate)
+  }
+
+  // Export handlers
   const handleExportJSON = async () => {
     try {
-      setIsExporting(true);
-      const dataStr = JSON.stringify(projects, null, 2);
-      const dataBlob = new Blob([dataStr], { type: 'application/json' });
-      const url = URL.createObjectURL(dataBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `auvion-projects-${new Date().toISOString().split('T')[0]}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showMessage('success', 'Projekte als JSON exportiert');
+      setIsLoading(true)
+      const content = exportProjectsJSON(projects)
+      const timestamp = new Date().toISOString().slice(0, 10)
+      downloadFile(`auvion-projects-${timestamp}.json`, content, 'application/json')
+      showMessage('success', `${projects.length} Projekte als JSON exportiert`)
     } catch (error) {
-      showMessage('error', 'Fehler beim Export: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
+      showMessage('error', error instanceof Error ? error.message : 'Export fehlgeschlagen')
     } finally {
-      setIsExporting(false);
+      setIsLoading(false)
     }
-  };
+  }
 
-  // Export as CSV
   const handleExportCSV = async () => {
     try {
-      setIsExporting(true);
-      const headers = [
-        'Name',
-        'Beschreibung',
-        'Status',
-        'Score',
-        'Tier',
-        'Umsatz',
-        'Aufwand',
-        'Automatisierung',
-        'Skalierbarkeit',
-        'ROI',
-      ];
-
-      const rows = projects.map(p => [
-        `"${p.name.replace(/"/g, '""')}"`,
-        `"${p.description.replace(/"/g, '""')}"`,
-        p.status,
-        p.overallScore.toFixed(1),
-        p.tier,
-        p.metrics.umsatz.toFixed(2),
-        p.metrics.aufwand.toFixed(1),
-        p.metrics.automatisierung.toFixed(1),
-        p.metrics.skalierbarkeit.toFixed(1),
-        p.metrics.roi.toFixed(1),
-      ]);
-
-      const csvContent = [
-        headers.join(','),
-        ...rows.map(row => row.join(',')),
-      ].join('\n');
-
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `auvion-projects-${new Date().toISOString().split('T')[0]}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showMessage('success', 'Projekte als CSV exportiert');
+      setIsLoading(true)
+      const content = exportProjectsCSV(projects)
+      const timestamp = new Date().toISOString().slice(0, 10)
+      downloadFile(`auvion-projects-${timestamp}.csv`, content, 'text/csv')
+      showMessage('success', `${projects.length} Projekte als CSV exportiert`)
     } catch (error) {
-      showMessage('error', 'Fehler beim CSV-Export: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
+      showMessage('error', error instanceof Error ? error.message : 'CSV-Export fehlgeschlagen')
     } finally {
-      setIsExporting(false);
+      setIsLoading(false)
     }
-  };
+  }
 
-  // Create backup
-  const handleBackup = async () => {
-    try {
-      setIsBackingUp(true);
-      const backup: BackupData = {
-        version: '1.0',
-        timestamp: new Date().toISOString(),
-        projects,
-      };
-
-      const dataStr = JSON.stringify(backup, null, 2);
-      const dataBlob = new Blob([dataStr], { type: 'application/json' });
-      const url = URL.createObjectURL(dataBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `auvion-backup-${new Date().toISOString().split('T')[0]}.backup.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showMessage('success', `Backup erstellt (${projects.length} Projekte)`);
-    } catch (error) {
-      showMessage('error', 'Fehler beim Backup: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
-    } finally {
-      setIsBackingUp(false);
+  // Import handlers
+  const handleImportClick = (type: 'json' | 'csv') => {
+    if (fileInputRef.current) {
+      fileInputRef.current.accept = type === 'json' ? '.json' : '.csv'
+      fileInputRef.current.dataset.importType = type
+      fileInputRef.current.click()
     }
-  };
-
-  // Restore backup
-  const handleRestoreClick = () => {
-    fileInputRef.current?.click();
-  };
+  }
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const file = e.target.files?.[0]
+    if (!file) return
 
     try {
-      setIsRestoring(true);
-      const text = await file.text();
-      const backup: BackupData = JSON.parse(text);
+      setIsLoading(true)
+      const importType = (e.target as HTMLInputElement).dataset.importType as 'json' | 'csv'
+      const content = await readFileAsText(file)
+
+      const imported = importType === 'json' ? importProjectsJSON(content) : importProjectsCSV(content)
+
+      await onProjectsImported(imported)
+      showMessage('success', `${imported.length} Projekte importiert`)
+    } catch (error) {
+      showMessage('error', error instanceof Error ? error.message : 'Import fehlgeschlagen')
+    } finally {
+      setIsLoading(false)
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
+    }
+  }
+
+  // Backup handlers
+  const handleCreateBackup = async () => {
+    try {
+      setIsLoading(true)
+      const { filename, data } = createBackup(projects)
+      downloadFile(filename, data, 'application/json')
+      showMessage('success', `Backup mit ${projects.length} Projekten erstellt`)
+    } catch (error) {
+      showMessage('error', error instanceof Error ? error.message : 'Backup fehlgeschlagen')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleRestoreBackup = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.accept = '.json'
+      fileInputRef.current.dataset.importType = 'backup'
+      fileInputRef.current.click()
+    }
+  }
+
+  const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    try {
+      setIsLoading(true)
+      const content = await readFileAsText(file)
+      const backup = JSON.parse(content)
 
       if (!backup.projects || !Array.isArray(backup.projects)) {
-        throw new Error('Ungültige Backup-Datei');
+        throw new Error('Ungültige Backup-Datei')
       }
 
-      // Validate project structure
-      backup.projects.forEach(p => {
-        if (!p.id || !p.name || !p.metrics) {
-          throw new Error('Beschädigte Projektdaten in Backup');
-        }
-      });
-
-      await onProjectsImported(backup.projects);
-      showMessage('success', `${backup.projects.length} Projekte aus Backup wiederhergestellt`);
+      await onProjectsImported(backup.projects)
+      showMessage('success', `${backup.projects.length} Projekte aus Backup wiederhergestellt`)
     } catch (error) {
-      showMessage('error', 'Fehler beim Wiederherstellen: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
+      showMessage('error', error instanceof Error ? error.message : 'Backup-Wiederherstellung fehlgeschlagen')
     } finally {
-      setIsRestoring(false);
+      setIsLoading(false)
       if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+        fileInputRef.current.value = ''
       }
     }
-  };
+  }
 
-  // Import JSON
-  const handleImportClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleImportFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      setIsImporting(true);
-      const text = await file.text();
-      const importedProjects = JSON.parse(text);
-
-      if (!Array.isArray(importedProjects)) {
-        throw new Error('Datei muss ein Array von Projekten sein');
-      }
-
-      // Validate and fix project structure
-      const validProjects = importedProjects.filter(p => {
-        if (!p.id || !p.name || !p.metrics) {
-          console.warn('Ungültiges Projekt übersprungen:', p);
-          return false;
-        }
-        return true;
-      });
-
-      if (validProjects.length === 0) {
-        throw new Error('Keine gültigen Projekte in der Datei gefunden');
-      }
-
-      await onProjectsImported(validProjects);
-      showMessage('success', `${validProjects.length} Projekte importiert`);
-    } catch (error) {
-      showMessage('error', 'Fehler beim Import: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
-    } finally {
-      setIsImporting(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }
-  };
-
-  // Clear all data
-  const handleClearData = async () => {
-    if (!clearConfirm) {
-      setClearConfirm(true);
-      return;
+  // Delete all data
+  const handleDeleteAll = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
     }
 
     try {
-      setIsClearing(true);
-      await onDataCleared();
-      setClearConfirm(false);
-      showMessage('success', 'Alle Daten wurden gelöscht');
+      setIsLoading(true)
+      await onDataCleared()
+      setConfirmDelete(false)
+      showMessage('success', 'Alle Daten gelöscht')
     } catch (error) {
-      showMessage('error', 'Fehler beim Löschen: ' + (error instanceof Error ? error.message : 'Unbekannter Fehler'));
+      showMessage('error', error instanceof Error ? error.message : 'Löschen fehlgeschlagen')
     } finally {
-      setIsClearing(false);
+      setIsLoading(false)
     }
-  };
+  }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
-      <div className="mb-8">
+      <div>
         <h1 className="text-3xl font-bold text-white mb-2">Einstellungen</h1>
-        <p className="text-slate-400">Verwalten Sie Thema, Backups und Datenexporte</p>
+        <p className="text-slate-400">Verwalten Sie Design, Stundensatz und Datensicherungen</p>
       </div>
 
-      {/* Messages */}
+      {/* Message */}
       {message && (
         <div
           className={`p-4 rounded-lg border ${
@@ -261,210 +211,165 @@ const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* Theme Settings */}
+      {/* Theme Section */}
       <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-white mb-4">🎨 Erscheinungsbild</h2>
-
-        <div className="space-y-4">
+        <h2 className="text-lg font-semibold text-white mb-4">🎨 Design</h2>
+        <div className="flex items-center justify-between">
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-3">
-              Design-Modus
-            </label>
-            <div className="flex gap-4">
-              {[
-                { value: 'dark', label: '🌙 Dunkel', desc: 'Dunkles Design (Standard)' },
-                { value: 'light', label: '☀️ Hell', desc: 'Helles Design' },
-              ].map(({ value, label, desc }) => (
-                <button
-                  key={value}
-                  onClick={() => setTheme(value as 'dark' | 'light')}
-                  className={`flex-1 p-4 rounded-lg border-2 transition-all text-left ${
-                    theme === value
-                      ? 'border-blue-500/50 bg-blue-900/20'
-                      : 'border-slate-600/50 hover:border-slate-500/50'
-                  }`}
-                >
-                  <div className="font-medium text-white">{label}</div>
-                  <div className="text-xs text-slate-400 mt-1">{desc}</div>
-                </button>
-              ))}
-            </div>
+            <p className="text-slate-300">Dunkles Design</p>
+            <p className="text-xs text-slate-500">Aktuell: {isDark ? 'Dunkel' : 'Hell'}</p>
           </div>
-
-          <p className="text-xs text-slate-500 pt-2">
-            💡 Design-Änderungen werden sofort angewendet
-          </p>
-        </div>
-      </div>
-
-      {/* Export Settings */}
-      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-white mb-4">📤 Daten exportieren</h2>
-
-        <div className="space-y-4">
-          <p className="text-sm text-slate-400">
-            Exportieren Sie Ihre Projekte in verschiedene Formate:
-          </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <button
-              onClick={handleExportJSON}
-              disabled={isExporting || projects.length === 0}
-              className="p-4 bg-gradient-to-br from-blue-900/30 to-blue-900/20 border border-blue-500/30 hover:border-blue-500/50 disabled:opacity-50 rounded-lg transition-colors text-left"
-            >
-              <div className="font-semibold text-blue-300 mb-1">
-                {isExporting ? '⏳ Wird exportiert...' : '📄 JSON exportieren'}
-              </div>
-              <div className="text-xs text-slate-400">
-                Strukturiert, für Datenverarbeitung
-              </div>
-            </button>
-
-            <button
-              onClick={handleExportCSV}
-              disabled={isExporting || projects.length === 0}
-              className="p-4 bg-gradient-to-br from-green-900/30 to-green-900/20 border border-green-500/30 hover:border-green-500/50 disabled:opacity-50 rounded-lg transition-colors text-left"
-            >
-              <div className="font-semibold text-green-300 mb-1">
-                {isExporting ? '⏳ Wird exportiert...' : '📊 CSV exportieren'}
-              </div>
-              <div className="text-xs text-slate-400">
-                Für Excel / Tabellenkalkulationen
-              </div>
-            </button>
-          </div>
-
-          <p className="text-xs text-slate-500">
-            {projects.length} Projekte verfügbar zum Export
-          </p>
-        </div>
-      </div>
-
-      {/* Backup Settings */}
-      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-white mb-4">💾 Backup & Restore</h2>
-
-        <div className="space-y-4">
-          <p className="text-sm text-slate-400">
-            Erstellen Sie Backups oder stellen Sie vorherige Versionen wieder her:
-          </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <button
-              onClick={handleBackup}
-              disabled={isBackingUp || projects.length === 0}
-              className="p-4 bg-gradient-to-br from-purple-900/30 to-purple-900/20 border border-purple-500/30 hover:border-purple-500/50 disabled:opacity-50 rounded-lg transition-colors text-left"
-            >
-              <div className="font-semibold text-purple-300 mb-1">
-                {isBackingUp ? '⏳ Wird gesichert...' : '🔐 Backup erstellen'}
-              </div>
-              <div className="text-xs text-slate-400">
-                Vollständige Sicherung mit Zeitstempel
-              </div>
-            </button>
-
-            <button
-              onClick={handleRestoreClick}
-              disabled={isRestoring}
-              className="p-4 bg-gradient-to-br from-orange-900/30 to-orange-900/20 border border-orange-500/30 hover:border-orange-500/50 disabled:opacity-50 rounded-lg transition-colors text-left"
-            >
-              <div className="font-semibold text-orange-300 mb-1">
-                {isRestoring ? '⏳ Wird wiederhergestellt...' : '↩️ Aus Backup wiederherstellen'}
-              </div>
-              <div className="text-xs text-slate-400">
-                Backup-Datei auswählen
-              </div>
-            </button>
-          </div>
-
-          <p className="text-xs text-slate-500">
-            Backups enthalten Zeitstempel und können vollständig wiederhergestellt werden
-          </p>
-        </div>
-      </div>
-
-      {/* Import Settings */}
-      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-white mb-4">📥 Daten importieren</h2>
-
-        <div className="space-y-4">
-          <p className="text-sm text-slate-400">
-            Importieren Sie Projekte aus anderen Quellen:
-          </p>
-
           <button
-            onClick={handleImportClick}
-            disabled={isImporting}
-            className="w-full p-4 bg-gradient-to-br from-indigo-900/30 to-indigo-900/20 border-2 border-dashed border-indigo-500/30 hover:border-indigo-500/50 disabled:opacity-50 rounded-lg transition-colors text-center"
+            onClick={handleToggleTheme}
+            className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+              isDark
+                ? 'bg-slate-700 hover:bg-slate-600 text-slate-200'
+                : 'bg-blue-600 hover:bg-blue-700 text-white'
+            }`}
           >
-            <div className="font-semibold text-indigo-300 mb-1">
-              {isImporting ? '⏳ Wird importiert...' : '📂 Datei auswählen'}
-            </div>
-            <div className="text-xs text-slate-400">
-              JSON-Datei mit Projekten hochladen
-            </div>
+            {isDark ? '🌙' : '☀️'} Umschalten
           </button>
+        </div>
+      </div>
 
-          <p className="text-xs text-slate-500">
-            Unterstützt JSON-Dateien von Exporten oder anderen Auvion-Instanzen
-          </p>
+      {/* Statistics Section */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-blue-900/20 border border-blue-500/30 rounded-lg p-4">
+          <p className="text-xs text-blue-300 uppercase font-semibold">Projekte</p>
+          <p className="text-2xl font-bold text-blue-200 mt-1">{stats.projectCount}</p>
+        </div>
+        <div className="bg-green-900/20 border border-green-500/30 rounded-lg p-4">
+          <p className="text-xs text-green-300 uppercase font-semibold">Ø Score</p>
+          <p className="text-2xl font-bold text-green-200 mt-1">{stats.avgScore}</p>
+        </div>
+        <div className="bg-purple-900/20 border border-purple-500/30 rounded-lg p-4">
+          <p className="text-xs text-purple-300 uppercase font-semibold">Gesamtumsatz</p>
+          <p className="text-2xl font-bold text-purple-200 mt-1">€{stats.totalRevenue.toLocaleString('de-DE')}</p>
+        </div>
+      </div>
+
+      {/* Hourly Rate Section */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h2 className="text-lg font-semibold text-white mb-4">💰 Globaler Stundensatz</h2>
+        <div className="flex items-end gap-4">
+          <div className="flex-1">
+            <label className="block text-sm text-slate-300 mb-2">Stundensatz (€/h)</label>
+            <input
+              type="number"
+              value={hourlyRate}
+              onChange={(e) => handleHourlyRateChange(parseFloat(e.target.value) || 0)}
+              min="1"
+              max="1000"
+              className="w-full px-3 py-2 bg-slate-700/50 border border-slate-600 rounded-lg text-white focus:outline-none focus:border-cyan-400"
+            />
+          </div>
+          <p className="text-sm text-slate-400">€ {hourlyRate}/h</p>
+        </div>
+      </div>
+
+      {/* Export Section */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h2 className="text-lg font-semibold text-white mb-4">📤 Exportieren</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            onClick={handleExportJSON}
+            disabled={isLoading || projects.length === 0}
+            className="px-4 py-2 bg-blue-600/20 border border-blue-500/30 hover:bg-blue-600/30 disabled:opacity-50 rounded-lg text-blue-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '📄'} JSON exportieren
+          </button>
+          <button
+            onClick={handleExportCSV}
+            disabled={isLoading || projects.length === 0}
+            className="px-4 py-2 bg-green-600/20 border border-green-500/30 hover:bg-green-600/30 disabled:opacity-50 rounded-lg text-green-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '📊'} CSV exportieren
+          </button>
+        </div>
+      </div>
+
+      {/* Import Section */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h2 className="text-lg font-semibold text-white mb-4">📥 Importieren</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            onClick={() => handleImportClick('json')}
+            disabled={isLoading}
+            className="px-4 py-2 bg-indigo-600/20 border border-indigo-500/30 hover:bg-indigo-600/30 disabled:opacity-50 rounded-lg text-indigo-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '📂'} JSON importieren
+          </button>
+          <button
+            onClick={() => handleImportClick('csv')}
+            disabled={isLoading}
+            className="px-4 py-2 bg-indigo-600/20 border border-indigo-500/30 hover:bg-indigo-600/30 disabled:opacity-50 rounded-lg text-indigo-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '📂'} CSV importieren
+          </button>
+        </div>
+      </div>
+
+      {/* Backup Section */}
+      <div className="bg-slate-800/60 border border-slate-700/50 rounded-lg p-6">
+        <h2 className="text-lg font-semibold text-white mb-4">💾 Backup & Restore</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            onClick={handleCreateBackup}
+            disabled={isLoading || projects.length === 0}
+            className="px-4 py-2 bg-purple-600/20 border border-purple-500/30 hover:bg-purple-600/30 disabled:opacity-50 rounded-lg text-purple-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '🔐'} Backup erstellen
+          </button>
+          <button
+            onClick={handleRestoreBackup}
+            disabled={isLoading}
+            className="px-4 py-2 bg-orange-600/20 border border-orange-500/30 hover:bg-orange-600/30 disabled:opacity-50 rounded-lg text-orange-300 font-medium transition-colors"
+          >
+            {isLoading ? '⏳' : '↩️'} Backup wiederherstellen
+          </button>
         </div>
       </div>
 
       {/* Danger Zone */}
       <div className="bg-red-900/10 border border-red-500/20 rounded-lg p-6">
-        <h2 className="text-xl font-semibold text-red-300 mb-4">⚠️ Gefährliche Zonen</h2>
-
-        <div className="space-y-4">
-          <div className="p-4 bg-red-900/20 border border-red-500/30 rounded-lg">
-            <p className="text-sm text-slate-300 mb-4">
-              Löschen Sie ALLE Projekte und Einstellungen. Diese Aktion kann nicht rückgängig gemacht werden.
-            </p>
-
-            <button
-              onClick={handleClearData}
-              disabled={isClearing}
-              className={`w-full p-3 rounded-lg font-medium transition-colors ${
-                clearConfirm
-                  ? 'bg-red-600 hover:bg-red-700 text-white'
-                  : 'bg-red-900/30 hover:bg-red-900/50 text-red-300 border border-red-500/30'
-              } disabled:opacity-50`}
-            >
-              {isClearing
-                ? '⏳ Wird gelöscht...'
-                : clearConfirm
-                ? '🗑️ Sind Sie sicher? Klicken Sie erneut zum Bestätigen'
-                : '🗑️ Alle Daten löschen'}
-            </button>
-
-            {clearConfirm && (
-              <button
-                onClick={() => setClearConfirm(false)}
-                className="w-full mt-2 p-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg text-sm"
-              >
-                Abbrechen
-              </button>
-            )}
-          </div>
-        </div>
+        <h2 className="text-lg font-semibold text-red-300 mb-4">⚠️ Gefährliche Zone</h2>
+        <button
+          onClick={handleDeleteAll}
+          disabled={isLoading}
+          className={`w-full px-4 py-2 rounded-lg font-medium transition-colors ${
+            confirmDelete
+              ? 'bg-red-600 hover:bg-red-700 text-white'
+              : 'bg-red-900/30 hover:bg-red-900/50 text-red-300 border border-red-500/30'
+          } disabled:opacity-50`}
+        >
+          {isLoading ? '⏳' : '🗑️'} {confirmDelete ? 'Wirklich löschen?' : 'Alle Daten löschen'}
+        </button>
+        {confirmDelete && (
+          <button
+            onClick={() => setConfirmDelete(false)}
+            className="w-full mt-2 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg font-medium"
+          >
+            Abbrechen
+          </button>
+        )}
       </div>
 
       {/* Hidden file input */}
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json"
         onChange={(e) => {
-          if (e.target.files?.[0]?.name.includes('.backup.json')) {
-            handleFileSelected(e);
+          const importType = (e.target as HTMLInputElement).dataset.importType
+          if (importType === 'backup') {
+            handleBackupFileSelected(e)
           } else {
-            handleImportFileSelected(e);
+            handleFileSelected(e)
           }
         }}
         className="hidden"
       />
     </div>
-  );
-};
+  )
+}
 
-export default SettingsPage;
+export default SettingsPage

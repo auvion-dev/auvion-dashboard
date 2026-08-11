@@ -1,16 +1,27 @@
 /**
  * Main application component
  * Manages global state for projects, navigation, and context
+ * Phase 2: Integrated navigation, theming, benchmarking, and settings
  */
 
 import React, { useState, useEffect, ReactNode } from 'react';
 import { Project } from '../shared/types';
 import { DashboardContextType } from './types';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
+import Navigation from './components/Navigation';
 import Dashboard from './components/Dashboard';
 import ProjectDetails from './pages/ProjectDetails';
+import BenchmarkPage from './pages/BenchmarkPage';
+import SettingsPage from './pages/SettingsPage';
 import ProjectForm, { ProjectFormData } from './components/ProjectForm';
 import { db } from './services/db';
 import { calculateScore, getTierFromScore } from './services/scoring-engine';
+import {
+  importProjectsJSON,
+  importProjectsCSV,
+  createBackup,
+  downloadFile,
+} from './services/export';
 
 // Create global context
 export const DashboardContext = React.createContext<DashboardContextType | null>(null);
@@ -148,16 +159,17 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
   );
 };
 
-type PageType = 'dashboard' | 'details' | 'create';
+type PageType = 'dashboard' | 'project-details' | 'benchmarking' | 'settings' | 'create';
 
-const App: React.FC = () => {
+// Internal app component (inside ThemeProvider)
+const AppContent: React.FC = () => {
   const { projects, loading, error, deleteProject, refreshProjects } = useDashboard();
   const [currentPage, setCurrentPage] = useState<PageType>('dashboard');
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 
   const handleSelectProject = (project: Project) => {
     setSelectedProject(project);
-    setCurrentPage('details');
+    setCurrentPage('project-details');
   };
 
   const handleCreateNew = async (formData: ProjectFormData) => {
@@ -197,6 +209,52 @@ const App: React.FC = () => {
     }
   };
 
+  // Handle import: Add projects to database
+  const handleImport = async (importedProjects: Project[]) => {
+    try {
+      for (const project of importedProjects) {
+        // Remove id, createdAt, updatedAt to let DB generate them
+        const { id, createdAt, updatedAt, ...projectData } = project;
+        await db.createProject(projectData as Omit<Project, 'id' | 'createdAt' | 'updatedAt'>);
+      }
+      await refreshProjects();
+    } catch (err) {
+      console.error('Failed to import projects:', err);
+      throw err;
+    }
+  };
+
+  // Handle export: Download projects
+  const handleExport = async (format: 'json' | 'csv') => {
+    try {
+      if (format === 'json') {
+        const { data, filename } = createBackup(projects);
+        downloadFile(filename, data, 'application/json');
+      } else if (format === 'csv') {
+        // CSV export is handled by SettingsPage
+        console.log('CSV export handled by SettingsPage');
+      }
+    } catch (err) {
+      console.error('Failed to export projects:', err);
+      throw err;
+    }
+  };
+
+  // Handle clear data
+  const handleDataCleared = async () => {
+    try {
+      const ids = projects.map(p => p.id);
+      for (const id of ids) {
+        await db.deleteProject(id);
+      }
+      await refreshProjects();
+      setCurrentPage('dashboard');
+    } catch (err) {
+      console.error('Failed to clear data:', err);
+      throw err;
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100">
       {/* Header */}
@@ -209,24 +267,13 @@ const App: React.FC = () => {
                 <p className="text-sm text-slate-400">Projekt- & Scoring-Management</p>
               </div>
 
-              {/* Navigation */}
-              <nav className="hidden md:flex gap-1">
-                {[
-                  { label: '📊 Dashboard', page: 'dashboard' as PageType },
-                ].map(({ label, page }) => (
-                  <button
-                    key={page}
-                    onClick={() => setCurrentPage(page)}
-                    className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      currentPage === page
-                        ? 'bg-blue-600/30 text-blue-300'
-                        : 'text-slate-400 hover:text-slate-300 hover:bg-slate-700/30'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </nav>
+              {/* Navigation - Phase 2 */}
+              {currentPage !== 'create' && currentPage !== 'project-details' && (
+                <Navigation
+                  currentPage={currentPage as 'dashboard' | 'benchmarking' | 'settings'}
+                  onPageChange={(page) => setCurrentPage(page)}
+                />
+              )}
             </div>
 
             <div className="flex items-center gap-4">
@@ -271,6 +318,7 @@ const App: React.FC = () => {
           </div>
         ) : (
           <>
+            {/* Dashboard Page */}
             {currentPage === 'dashboard' && (
               <Dashboard
                 projects={projects}
@@ -280,7 +328,8 @@ const App: React.FC = () => {
               />
             )}
 
-            {currentPage === 'details' && selectedProject && (
+            {/* Project Details Page */}
+            {currentPage === 'project-details' && selectedProject && (
               <ProjectDetails
                 project={selectedProject}
                 onSave={async (project) => {
@@ -291,6 +340,21 @@ const App: React.FC = () => {
               />
             )}
 
+            {/* Benchmarking Page - Phase 2 */}
+            {currentPage === 'benchmarking' && (
+              <BenchmarkPage projects={projects} />
+            )}
+
+            {/* Settings Page - Phase 2 */}
+            {currentPage === 'settings' && (
+              <SettingsPage
+                projects={projects}
+                onProjectsImported={handleImport}
+                onDataCleared={handleDataCleared}
+              />
+            )}
+
+            {/* Create Project Page */}
             {currentPage === 'create' && (
               <div className="max-w-4xl mx-auto">
                 <button
@@ -315,10 +379,19 @@ const App: React.FC = () => {
       {/* Footer */}
       <footer className="border-t border-slate-700/50 bg-slate-800/30 mt-16">
         <div className="max-w-7xl mx-auto px-6 py-4 text-center text-sm text-slate-500">
-          <p>© 2024 Auvion Dashboard • Phase 1: CRUD + Scoring • Built with React + TypeScript</p>
+          <p>© 2024 Auvion Dashboard • Phase 1: CRUD + Scoring • Phase 2: Benchmarking, Settings, Theme • Built with React + TypeScript</p>
         </div>
       </footer>
     </div>
+  );
+};
+
+// Main App component with ThemeProvider wrapper
+const App: React.FC = () => {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
   );
 };
 
