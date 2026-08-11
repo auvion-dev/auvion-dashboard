@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, ReactNode } from 'react';
-import { Project, ProjectMetrics } from '../shared/types';
+import { Project } from '../shared/types';
 import { DashboardContextType } from './types';
 import Dashboard from './components/Dashboard';
 import ProjectDetails from './pages/ProjectDetails';
@@ -96,7 +96,7 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (selectedProject?.id === id) {
         setSelectedProject(updated);
       }
-      return updated;
+      // No return to match DashboardContextType
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Fehler beim Aktualisieren des Projekts';
       setError(message);
@@ -150,7 +150,6 @@ export const DashboardProvider: React.FC<{ children: ReactNode }> = ({ children 
 
 type PageType = 'dashboard' | 'details' | 'create';
 
-// Main App component
 const App: React.FC = () => {
   const { projects, loading, error, deleteProject, refreshProjects } = useDashboard();
   const [currentPage, setCurrentPage] = useState<PageType>('dashboard');
@@ -177,7 +176,7 @@ const App: React.FC = () => {
         notes: formData.notes,
       };
 
-      const created = await db.createProject(newProject);
+      await db.createProject(newProject);
       await refreshProjects();
       setCurrentPage('dashboard');
     } catch (err) {

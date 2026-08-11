@@ -12,7 +12,7 @@ export interface DashboardContextType {
   setSelectedProject: (project: Project | null) => void;
   refreshProjects: () => Promise<void>;
   createProject: (project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-  updateProject: (id: string, updates: Partial<Project>) => Promise<void>;
+  updateProject: (id: string, updates: Partial<Project>) => Promise<Project>;
   deleteProject: (id: string) => Promise<void>;
 }
 

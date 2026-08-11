@@ -4,7 +4,6 @@
  */
 
 import React, { useMemo } from 'react';
-import { Project } from '../../shared/types';
 import { ProjectListProps } from '../types';
 import ProjectCard from './ProjectCard';
 

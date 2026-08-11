@@ -3,17 +3,19 @@
  * Full edit view for a single project with auto-save and real-time scoring
  */
 
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { Project, ProjectMetrics } from '../../shared/types';
-import { ProjectDetailsProps } from '../types';
 import ScoringPanel from '../components/ScoringPanel';
 import { calculateScore, getTierFromScore, getTierConfig, getScoreInterpretation } from '../services/scoring-engine';
 import { db } from '../services/db';
 
-const ProjectDetails: React.FC<ProjectDetailsProps> = ({
+const ProjectDetails: React.FC<{
+  project: Project;
+  onSave: (project: Project) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onClose: () => void;
+}> = ({
   project: initialProject,
-  onSave,
-  onDelete,
   onClose,
 }) => {
   const [project, setProject] = useState<Project>(initialProject);

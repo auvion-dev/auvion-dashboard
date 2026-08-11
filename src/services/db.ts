@@ -4,15 +4,12 @@
  * Provides full CRUD operations for projects
  */
 
-import { Project, ProjectMetrics, Scoring, DatabaseAdapter } from '../../shared/types';
+import { Project, Scoring, DatabaseAdapter } from '../../shared/types';
 
 // Generate unique ID
 const generateId = (): string => {
   return `project_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 };
-
-// Default hourly rate from environment
-const DEFAULT_HOURLY_RATE = parseInt(process.env.VITE_DEFAULT_HOURLY_RATE || '50');
 
 // Detect if we're in Electron or browser
 const isElectron = (): boolean => {

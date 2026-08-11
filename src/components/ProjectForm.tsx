@@ -3,7 +3,7 @@
  * Handles project metadata and metric inputs with real-time scoring
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import { Project, ProjectMetrics } from '../../shared/types';
 import { calculateScore, getTierFromScore } from '../services/scoring-engine';
 import ScoringPanel from './ScoringPanel';
