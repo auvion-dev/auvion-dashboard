@@ -3,11 +3,18 @@
  * Displays project summary with mini score visualization
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Project } from '../../shared/types';
 import { ProjectCardProps } from '../types';
 
-const ProjectCard: React.FC<ProjectCardProps> = ({ project, onClick, isSelected }) => {
+interface ProjectCardWithDeleteProps extends ProjectCardProps {
+  onDelete?: (projectId: string) => Promise<void>;
+  onEdit?: (project: Project) => void;
+}
+
+const ProjectCard: React.FC<ProjectCardWithDeleteProps> = ({ project, onClick, isSelected, onDelete, onEdit }) => {
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   // Determine tier color
   const tierColors: Record<Project['tier'], { bg: string; border: string; text: string; icon: string }> = {
     'Skalieren': { bg: 'green-900/20', border: 'green-500/40', text: 'green-300', icon: '🚀' },
@@ -33,6 +40,30 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onClick, isSelected 
     ];
   }, [project.metrics]);
 
+  const handleDelete = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!onDelete) return;
+
+    try {
+      setIsDeleting(true);
+      await onDelete(project.id);
+    } catch (error) {
+      console.error('Failed to delete project:', error);
+    } finally {
+      setIsDeleting(false);
+      setShowDeleteConfirm(false);
+    }
+  };
+
+  const handleEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (onEdit) {
+      onEdit(project);
+    } else {
+      onClick(project);
+    }
+  };
+
   return (
     <div
       onClick={() => onClick(project)}
@@ -57,6 +88,24 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onClick, isSelected 
           </p>
         </div>
         <span className={`text-2xl ml-2 flex-shrink-0`}>{colors.icon}</span>
+      </div>
+
+      {/* Action buttons */}
+      <div className="flex gap-2 mb-4 opacity-0 group-hover:opacity-100 transition-opacity">
+        <button
+          onClick={handleEdit}
+          className="flex-1 px-2 py-1 text-xs bg-blue-500/30 hover:bg-blue-500/50 border border-blue-500/30 text-blue-300 rounded transition-colors"
+        >
+          ✎ Bearbeiten
+        </button>
+        {onDelete && (
+          <button
+            onClick={() => setShowDeleteConfirm(true)}
+            className="flex-1 px-2 py-1 text-xs bg-red-500/30 hover:bg-red-500/50 border border-red-500/30 text-red-300 rounded transition-colors"
+          >
+            🗑️ Löschen
+          </button>
+        )}
       </div>
 
       {/* Overall score */}
@@ -102,6 +151,34 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onClick, isSelected 
 
       {/* Hover overlay hint */}
       <div className="absolute inset-0 rounded-lg bg-gradient-to-t from-slate-900/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
+
+      {/* Delete confirmation modal */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-slate-800 border border-slate-700 rounded-lg p-6 max-w-sm mx-4">
+            <h3 className="text-lg font-bold text-white mb-3">Projekt löschen?</h3>
+            <p className="text-slate-300 text-sm mb-6">
+              Sind Sie sicher, dass Sie "{project.name}" löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+                className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors disabled:opacity-50"
+              >
+                Abbrechen
+              </button>
+              <button
+                onClick={handleDelete}
+                disabled={isDeleting}
+                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors disabled:opacity-50 font-medium"
+              >
+                {isDeleting ? '⏳' : '🗑️'} Löschen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

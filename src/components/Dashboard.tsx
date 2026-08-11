@@ -11,7 +11,11 @@ import { useDashboard } from '../App';
 
 type TierType = Project['tier'] | 'Alle';
 
-const Dashboard: React.FC<DashboardProps> = ({ onSelectProject, loading, error }) => {
+interface DashboardExtendedProps extends DashboardProps {
+  onDeleteProject?: (projectId: string) => Promise<void>;
+}
+
+const Dashboard: React.FC<DashboardExtendedProps> = ({ onSelectProject, loading, error, onDeleteProject }) => {
   const { projects, refreshProjects } = useDashboard();
   const [selectedTier, setSelectedTier] = useState<TierType>('Alle');
   const [searchTerm, setSearchTerm] = useState('');
@@ -165,6 +169,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onSelectProject, loading, error }
         <ProjectList
           projects={filteredProjects}
           onSelectProject={onSelectProject}
+          onDeleteProject={onDeleteProject}
         />
       )}
     </div>

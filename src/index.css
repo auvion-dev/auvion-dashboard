@@ -176,11 +176,11 @@
 
   /* Backdrop blur support */
   .backdrop-blur-sm {
-    @apply backdrop-blur-sm;
+    backdrop-filter: blur(4px);
   }
 
   .backdrop-blur-md {
-    @apply backdrop-blur-md;
+    backdrop-filter: blur(12px);
   }
 
   /* Custom scrollbar */

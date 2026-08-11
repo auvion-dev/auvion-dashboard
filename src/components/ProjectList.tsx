@@ -8,11 +8,16 @@ import { Project } from '../../shared/types';
 import { ProjectListProps } from '../types';
 import ProjectCard from './ProjectCard';
 
-const ProjectList: React.FC<ProjectListProps> = ({
+interface ProjectListExtendedProps extends ProjectListProps {
+  onDeleteProject?: (projectId: string) => Promise<void>;
+}
+
+const ProjectList: React.FC<ProjectListExtendedProps> = ({
   projects,
   onSelectProject,
   selectedProjectId,
   filterTier,
+  onDeleteProject,
 }) => {
   // Filter by tier if specified
   const displayProjects = useMemo(() => {
@@ -56,6 +61,8 @@ const ProjectList: React.FC<ProjectListProps> = ({
             project={project}
             onClick={onSelectProject}
             isSelected={project.id === selectedProjectId}
+            onDelete={onDeleteProject}
+            onEdit={onSelectProject}
           />
         ))}
       </div>
